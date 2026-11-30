@@ -17,6 +17,7 @@ import design_docs as dd
 from design_repo import DesignRepo, env
 
 TDD = "mobile/payments/refunds.md"
+BDD = "mobile/basic.md"
 BRANCH = "feature/PAY-1-refund"
 AZURE_HTTPS = "https://dev.azure.com/contoso/Mobile%20Apps/_git/design-docs"
 AZURE_SSH = "git@ssh.dev.azure.com:v3/contoso/Mobile%20Apps/design-docs"
@@ -70,6 +71,7 @@ class DesignDocsCliTests(unittest.TestCase):
         self.tmp = Path(temp.name)
         self.design = DesignRepo(self.tmp / "design-docs")
         self.first = self.design.commit({TDD: "# PAY-1 Refunds\n\n![flow](img/flow.png)\n\n## 3.2 Refunds\n",
+                                         BDD: "# Basic design\n",
                                          "mobile/payments/img/flow.png": "png",
                                          "mobile/login.md": "# Login\n", "web/checkout.md": "# PAY-1 web\n"})
         self.root = self.tmp / "app"
@@ -77,7 +79,8 @@ class DesignDocsCliTests(unittest.TestCase):
         self.git("init", "-q", "-b", "develop")
         for key, value in (("user.name", "Dev One"), ("user.email", "dev@example.com"), ("commit.gpgsign", "false")):
             self.git("config", key, value)
-        self.install("--design-repo", self.design.url, "--design-subpath", "mobile")
+        self.install("--design-repo", self.design.url, "--design-subpath", "mobile",
+                     "--basic-design-doc", BDD)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "install")
         self.git("switch", "-q", "-c", BRANCH)
@@ -112,17 +115,36 @@ class DesignDocsCliTests(unittest.TestCase):
 
     def test_install_writes_the_team_config(self):
         config = json.loads((self.root / ".flow-kit/config.json").read_text())
-        self.assertEqual(config, {"design_docs": {"repo": self.design.url, "subpath": "mobile"}})
+        self.assertEqual(config, {
+            "design_docs": {"repo": self.design.url, "subpath": "mobile"},
+            "basic_design_docs": {"path": BDD},
+        })
         self.assertIn(".flow-kit/config.json", self.git("ls-files", ".flow-kit"))
         self.assertTrue((self.root / "tools/flow/design_docs.py").is_file())
         shown = self.cli("design-config")
         self.assertEqual((shown["repo"], shown["branch"], shown["subpath"]), (self.design.url, "main", "mobile"))
+        self.assertEqual(shown["basic_design_docs"]["path"], BDD)
         self.assertIn("main is at", self.install("--check-design"))
         out = self.install("--design-repo", "https://me:secret@dev.azure.com/c/p/_git/r", ok=False)
         self.assertIn("password or token", out)
         self.assertEqual(json.loads((self.root / ".flow-kit/config.json").read_text()), config)
         bad = self.cli("design-config", "--repo", "ext::sh -c id", ok=False)
         self.assertEqual(bad["error_kind"], "config")
+
+    def test_install_with_design_repo_requires_project_bdd_path(self):
+        config_path = self.root / ".flow-kit/config.json"
+        config = json.loads(config_path.read_text())
+        config.pop("basic_design_docs")
+        config_path.write_text(json.dumps(config))
+        out = self.install("--design-repo", self.design.url, ok=False)
+        self.assertIn("A project Basic Design Document is required", out)
+        self.assertNotIn("--basic-design-doc", json.loads(config_path.read_text()))
+
+    def test_design_configured_project_bdd_is_pinned_without_a_task_argument(self):
+        changed = self.cli("design-config", "--basic-design-doc", "mobile/login.md")
+        self.assertEqual(changed["basic_design_docs"]["path"], "mobile/login.md")
+        started = self.cli("start", "PAY-1", "refund", "--tdd", TDD)
+        self.assertEqual(started["basic_design_docs"]["paths"], ["mobile/login.md"])
 
     def test_configurable_design_branch(self):
         shown = self.cli("design-config", "--branch", "docs")
@@ -143,6 +165,50 @@ class DesignDocsCliTests(unittest.TestCase):
 
         invalid = self.cli("design-config", "--branch", "../bad", ok=False)
         self.assertEqual(invalid["error_kind"], "config")
+
+    def test_basic_design_docs_configuration_and_lifecycle(self):
+        self.design.git("switch", "-q", "-c", "basic-design")
+        first_bdd = self.design.commit({"foundations/PAY-1.md": "# Basic design v1\n"})
+        self.install("--design-branch", "basic-design", "--basic-design-subpath", "foundations",
+                     "--basic-design-doc", "foundations/PAY-1.md")
+        configured = self.cli("design-config")
+        self.assertEqual(configured["basic_design_docs"],
+                         {"branch": "basic-design", "subpath": "foundations", "path": "foundations/PAY-1.md"})
+        self.assertEqual(configured["branch"], configured["basic_design_docs"]["branch"])
+        saved = json.loads((self.root / ".flow-kit/config.json").read_text())
+        self.assertEqual(saved["basic_design_docs"], {
+            "subpath": "foundations", "path": "foundations/PAY-1.md",
+        })
+
+        listed = self.cli("basic-design-list")
+        self.assertEqual((listed["branch"], listed["sha"], [doc["path"] for doc in listed["docs"]]),
+                         ("basic-design", first_bdd, ["foundations/PAY-1.md"]))
+        started = self.cli("start", "PAY-1", "refund", "--tdd", TDD)
+        bdd = started["basic_design_docs"]
+        self.assertEqual((bdd["branch"], bdd["sha"], bdd["paths"]),
+                         ("basic-design", first_bdd, ["foundations/PAY-1.md"]))
+        self.assertEqual((self.feature()["tdd"]["branch"], self.feature()["basic_design_docs"]["branch"]),
+                         ("basic-design", "basic-design"))
+        self.assertIn("Basic design v1", (self.root / bdd["local_paths"][0]).read_text())
+
+        feature = self.feature()
+        feature["basic_design_docs"]["branch"] = "legacy-independent-branch"
+        feature_path = self.root / ".flow-kit/PAY-1-refund/feature.json"
+        feature_path.write_text(json.dumps(feature, indent=2) + "\n")
+        normalized = self.cli("design-sync", "--repin")
+        self.assertEqual(normalized["basic_repinned"]["from"], first_bdd)
+        self.assertEqual(normalized["basic_repinned"]["to"], first_bdd)
+        self.assertEqual(self.feature()["basic_design_docs"]["branch"], "basic-design")
+
+        second_bdd = self.design.commit({"foundations/PAY-1.md": "# Basic design v2\n"})
+        sync = self.cli("design-sync")
+        self.assertTrue(sync["basic_design_docs"]["outdated"])
+        self.assertEqual(sync["basic_latest"], second_bdd)
+        repinned = self.cli("design-sync", "--repin")
+        self.assertEqual(repinned["basic_repinned"]["to"], second_bdd)
+        fetched = self.cli("basic-design-fetch")
+        self.assertEqual(fetched["basic_design_docs"]["sha"], second_bdd)
+        self.assertIn("Basic design v2", (self.root / fetched["basic_design_docs"]["local_paths"][0]).read_text())
 
     def test_list_and_start_pin_the_latest_main(self):
         found = self.cli("design-list", "--match", "PAY-1")
@@ -181,6 +247,25 @@ class DesignDocsCliTests(unittest.TestCase):
         self.assertEqual(self.cli("start", "PAY-1", "refund", "--tdd", "../x.md", ok=False)["error_kind"], "path")
         self.assertFalse((self.root / ".flow-kit/PAY-1-refund").exists())
 
+    def test_start_requires_a_basic_design_document(self):
+        config_path = self.root / ".flow-kit/config.json"
+        config = json.loads(config_path.read_text())
+        config.pop("basic_design_docs")
+        config_path.write_text(json.dumps(config))
+        result = self.cli("start", "PAY-1", "refund", "--tdd", TDD, ok=False)
+        self.assertEqual(result["error_kind"], "missing_basic_design_doc")
+        self.assertIn("design-config --basic-design-doc", result["next_step"])
+        self.assertFalse((self.root / ".flow-kit/PAY-1-refund").exists())
+
+    def test_setup_gate_blocks_legacy_feature_without_a_basic_design_document(self):
+        self.cli("start", "PAY-1", "refund", "--tdd", TDD)
+        path = self.root / ".flow-kit/PAY-1-refund/feature.json"
+        feature = json.loads(path.read_text())
+        feature.pop("basic_design_docs")
+        path.write_text(json.dumps(feature))
+        status = self.cli("status")
+        self.assertIn("project-configured Basic Design Document", status["next_step"])
+
     def test_drift_is_reported_recorded_and_repinned(self):
         self.cli("start", "PAY-1", "refund", "--tdd", TDD)
         unrelated = self.design.commit({"mobile/login.md": "# Login v2\n"})
@@ -198,14 +283,15 @@ class DesignDocsCliTests(unittest.TestCase):
         self.assertTrue(status["outdated"])
         self.assertEqual((status["sha"], status["latest_main"]), (self.first, second))
         self.cli("design-sync")
-        self.assertEqual([e["event"] for e in self.events()], ["start", "design-sync", "design-sync"])
-        self.assertTrue(self.events()[-1]["outdated"])
+        self.assertEqual([e["event"] for e in self.events()],
+                         ["start", "design-sync", "basic-design-sync", "design-sync", "basic-design-sync"])
+        self.assertTrue(self.events()[-2]["outdated"])
 
         repinned = self.cli("design-sync", "--repin")
         self.assertEqual(repinned["repinned"]["to"], second)
         self.assertEqual((self.feature()["tdd"]["sha"], repinned["tdd"]["outdated"]), (second, False))
-        last = self.events()[-1]
-        self.assertEqual((last["event"], last["previous_sha"], last["tdd"]["sha"]), ("design-repin", self.first, second))
+        tdd_repin = next(event for event in reversed(self.events()) if event["event"] == "design-repin")
+        self.assertEqual((tdd_repin["previous_sha"], tdd_repin["tdd"]["sha"]), (self.first, second))
         self.assertIn("Refunds v2", (self.root / repinned["tdd"]["local_paths"][0]).read_text())
 
         self.design.move(TDD, "mobile/payments/refunds-v3.md")
@@ -244,8 +330,10 @@ class DesignDocsCliTests(unittest.TestCase):
         (self.root / ".flow-kit/config.json").unlink()
         result = self.cli("start", "PAY-1", "refund", "--tdd", TDD, ok=False)
         self.assertEqual(result["error_kind"], "not_configured")
-        self.cli("start", "PAY-1", "refund")
-        self.assertIn("design-config", self.cli("status")["next_step"])
+        result = self.cli("start", "PAY-1", "refund", ok=False)
+        self.assertEqual(result["error_kind"], "not_configured")
+        self.assertIn("design-config", result["next_step"])
+        self.assertFalse((self.root / ".flow-kit/PAY-1-refund").exists())
 
     def test_local_override_must_name_the_same_repo(self):
         self.assertEqual(self.cli("design-config", "--local", "--repo", "file://" + self.design.url)["local_override"],

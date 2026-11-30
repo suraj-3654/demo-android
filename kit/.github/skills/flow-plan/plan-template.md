@@ -1,6 +1,7 @@
 # Plan: <ID> · <feature title>
 
 TDD: `<path in the design-docs repo>` @ `<pinned short SHA>` in <design-docs repo name> · Sections: <sections, or "whole document">
+BDD: <project-configured Basic Design Document path @ pinned short SHA>
 
 ## Summary
 
@@ -35,7 +36,7 @@ TDD: `<path in the design-docs repo>` @ `<pinned short SHA>` in <design-docs rep
 - UI and navigation: <... or "None">
 - Strings, analytics, feature flags: <... or "None">
 
-## Deviations from the TDD
+## Deviations from the design docs
 
 | What differs | Why | Impact |
 | --- | --- | --- |

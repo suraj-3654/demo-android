@@ -4,6 +4,11 @@ All notable changes to flow-kit are recorded here. flow-kit follows [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- Project-level Basic Design Document configuration alongside task-level TDDs, with an installation-configured BDD path, a shared TDD/BDD branch, independent search-folder settings, automatic feature pinning, read-only snapshots, drift reporting, re-pinning and reviewer fetch.
+- `design-config --basic-design-doc/--basic-design-subpath`, `basic-design-list`, and `basic-design-fetch`; installer options `--basic-design-doc` and `--basic-design-subpath`.
+
 ## [0.3.0] - 2026-11-30
 
 Flow-kit now runs per assigned Azure DevOps **Task** instead of per user story. **This release renames files, commands and IDs, so records written by 0.2.0 or earlier are not supported.**

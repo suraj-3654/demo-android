@@ -1,8 +1,9 @@
 ## <ID> · <feature title>
 
 **Task:** <#12345 for the Azure Boards task, or the ticket key> · **Parent story:** <#67890 if named in task.md, otherwise omit> · **TDD:** [`<path in the design-docs repo>`](<link from tdd.links>) @ `<pinned short SHA>` in <design-docs repo name> · Sections: <sections, or "whole document"> · **Record:** `.flow-kit/<ID>-<slug>/`
+**Project BDD:** <[`<path>`](<link>) @ `<pinned short SHA>` · Sections: <sections or "whole document">
 
-**Design doc status:** <up to date with main (checked <date>) | outdated: <files> changed on main since <pinned short SHA> (main now <short SHA>); <effect on this PR> | not checked: <reason>>
+**Design doc status:** <TDD: up to date / outdated / not checked on <branch>; project BDD: up to date / outdated / not checked on <branch>>
 
 ### Summary
 
@@ -17,7 +18,7 @@
 
 - <key decision, tied to the TDD section it follows>
 
-### Deviations from the TDD
+### Deviations from the design docs
 
 - <what differs>: <why> · <impact>
 

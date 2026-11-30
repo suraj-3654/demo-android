@@ -2,8 +2,8 @@
 """Install flow-kit into an iOS or Android app repository.
 
 Usage:
-  python3 install.py --platform ios     --design-repo URL /path/to/ios-repo
-  python3 install.py --platform android --design-repo URL /path/to/android-repo
+  python3 install.py --platform ios     --design-repo URL --basic-design-doc PATH /path/to/ios-repo
+  python3 install.py --platform android --design-repo URL --basic-design-doc PATH /path/to/android-repo
   python3 install.py --version
 
 Run the same command again to upgrade: it reports install, upgrade or reinstall.
@@ -13,12 +13,16 @@ Options:
   --allow-downgrade       install even though the repo has a newer flow-kit version
   --design-repo URL       the team's design-docs repo on Azure DevOps, HTTPS
                           (https://dev.azure.com/<org>/<project>/_git/<repo>) or SSH
-                          (git@ssh.dev.azure.com:v3/<org>/<project>/<repo>); TDDs are
-                          always read from its main branch. Never include a password
+                          (git@ssh.dev.azure.com:v3/<org>/<project>/<repo>); TDDs and
+                          BDDs use the same configured branch. Never include a password
                           or token: git signs in with Git Credential Manager or SSH.
   --design-subpath PATH   folder of that repo that design-list searches by default
-  --design-branch BRANCH  branch of the design-docs repo (default: main)
-  --check-design          fetch main from the design repo once to check access
+  --design-branch BRANCH  shared TDD and BDD branch of the design-docs repo (default: main)
+  --basic-design-subpath PATH
+                          folder that basic-design-list searches by default
+  --basic-design-doc PATH
+                          project Basic Design Document path in the design-docs repo
+  --check-design          fetch configured design-doc branches once to check access
 
 What it does:
   - copies the /flow-* skills into .github/skills/ (replacing older flow-* copies)
@@ -162,6 +166,8 @@ def main():
     parser.add_argument("--design-repo", metavar="URL")
     parser.add_argument("--design-subpath", metavar="PATH")
     parser.add_argument("--design-branch", metavar="BRANCH")
+    parser.add_argument("--basic-design-subpath", metavar="PATH")
+    parser.add_argument("--basic-design-doc", metavar="PATH")
     parser.add_argument("--check-design", action="store_true")
     args = parser.parse_args()
 
@@ -177,6 +183,17 @@ def main():
             sys.exit(f"Design repo: {exc.message}")
     previous = installed_kit(target)
     action = install_action(target, previous, args.allow_downgrade)
+    config_path = target / flow.FLOW_DIR / flow.design_docs.CONFIG_FILE
+    try:
+        existing_config = flow.design_docs.load_config(config_path.parent)
+        basic_doc = args.basic_design_doc or existing_config["basic_design_docs"]["path"]
+        if (args.design_repo or existing_config["repo"]) and not basic_doc:
+            sys.exit("A project Basic Design Document is required. Pass --basic-design-doc <path> "
+                     "during installation or configure one with design-config.")
+        if args.basic_design_doc is not None:
+            flow.design_docs.check_doc_path(args.basic_design_doc)
+    except flow.design_docs.DesignError as exc:
+        sys.exit(f"Design repo: {exc.message}")
     report = []
     if previous and previous.get("platform") not in (None, args.platform):
         report.append(f"WARNING    .flow-kit/kit.json records platform {previous['platform']}; "
@@ -252,16 +269,26 @@ def main():
         config_args += ["--subpath", args.design_subpath]
     if args.design_branch is not None:
         config_args += ["--branch", args.design_branch]
+    if args.basic_design_subpath is not None:
+        config_args += ["--basic-design-subpath", args.basic_design_subpath]
+    if args.basic_design_doc is not None:
+        config_args += ["--basic-design-doc", args.basic_design_doc]
     design = run_flow("design-config", *config_args)
     if not design["ok"]:
         sys.exit(f"Design repo: {design['error']}")
     if design["repo"]:
-        report.append(f"design     {design['repo']} (branch {design['branch']}"
-                      + (f", search {design['subpath']}/" if design["subpath"] else "") + ")"
+        basic = design["basic_design_docs"]
+        report.append(f"design     {design['repo']} (shared TDD/BDD branch {design['branch']}"
+                      + (f", search {design['subpath']}/" if design["subpath"] else "")
+                      + "; BDD"
+                      + (f", search {basic['subpath']}/" if basic["subpath"] else "")
+                      + (f", project BDD {basic['path']}" if basic["path"] else "") + ")"
                       + ("  (commit .flow-kit/config.json)" if design["written"] else ""))
         if args.check_design:
             check = run_flow("design-sync")
-            report.append(f"design     {check['branch']} is at {check['latest_main'][:12]}: access OK" if check["ok"] and
+            report.append(f"design     {check['branch']} is at {check['latest_main'][:12]} "
+                          f"(TDD and BDD): access OK"
+                          if check["ok"] and
                           not check["offline"] else
                           f"WARNING    design repo check failed: {check.get('error') or check['warnings'][0]} "
                           f"{check.get('next_step', '')}".rstrip())

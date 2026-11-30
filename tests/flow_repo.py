@@ -21,6 +21,7 @@ import dt_workbook as dt  # noqa: E402
 from design_repo import DesignRepo, env  # noqa: E402
 
 TDD = "mobile/refunds.md"
+BDD = "mobile/basic.md"
 FEATURE = ".flow-kit/PAY-1-refund"
 BRANCH = "feature/PAY-1-refund"
 TASK = "# Task\n\n- AC-1 A customer can refund an order.\n"
@@ -37,7 +38,7 @@ class FlowRepoCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.design = DesignRepo(Path(temp.name) / "design-docs")
-        self.design.commit({TDD: "# Refunds\n"})
+        self.design.commit({TDD: "# Refunds\n", BDD: "# Basic design\n"})
         self.root = Path(temp.name) / "app"
         self.root.mkdir()
         self.git("init", "-q", "-b", "develop")
@@ -59,7 +60,7 @@ class FlowRepoCase(unittest.TestCase):
 
     def install(self):
         return subprocess.run([sys.executable, str(ROOT / "install.py"), "--platform", "ios",
-                               "--design-repo", self.design.url, str(self.root)],
+                               "--design-repo", self.design.url, "--basic-design-doc", BDD, str(self.root)],
                               check=True, capture_output=True, text=True, env=env()).stdout
 
     def cli(self, *args, ok=True):

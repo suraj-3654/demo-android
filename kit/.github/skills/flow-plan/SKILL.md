@@ -1,6 +1,6 @@
 ---
 name: flow-plan
-description: Write plan.md for the active feature from the pinned TDD in the design-docs repo, the Azure DevOps task details and the codebase. Use only when the developer runs /flow-plan.
+description: Write plan.md for the active feature from its pinned TDD and BDD, Azure DevOps task details and codebase. Use only when the developer runs /flow-plan.
 argument-hint: "[optional focus or constraints]"
 disable-model-invocation: true
 ---
@@ -13,10 +13,10 @@ You write the implementation plan. You do not write production code in this step
 
 ## Steps
 
-1. **Find the feature.** Run `python3 tools/flow/flow.py status` (Windows: `py`). If `ok` is false or `inputs_filled` is false, tell the developer what is missing (the `next_step` says which: configure the design-docs repo, record the TDD, fix a wrong TDD path, or fill the task details) and stop. Run `python3 tools/flow/flow.py gate plan`; if `ok` is false, show its `next_step` and stop: the developer must answer and approve the clarifications first. Then run `python3 tools/flow/flow.py design-sync` to check the design doc: it fetches the design-docs repo's `main` and compares it with the commit pinned at /flow-start. If it prints a `note`, show it to the developer **as a note, not a blocker**: the pinned TDD changed on `main` (or could not be checked). Never re-pin yourself; the developer decides, with `python3 tools/flow/flow.py design-sync --repin`. If it is `offline` or fails, show the warning or `next_step` and continue with the pinned copy; for sign-in, the developer runs `design-sync --interactive` in their own terminal.
+1. **Find the feature.** Run `python3 tools/flow/flow.py status` (Windows: `py`). If `ok` is false or `inputs_filled` is false, tell the developer what is missing (including `next_step`) and stop. Run `python3 tools/flow/flow.py gate plan`; if `ok` is false, show its `next_step` and stop. Then run `python3 tools/flow/flow.py design-sync` to check the pinned TDD and BDD against their configured branches. Show drift as a note, not a blocker. Never re-pin yourself; the developer decides with `design-sync --repin`. If offline, show the warning and continue with pinned copies.
 
 2. **Read the inputs:**
-   - the TDD at the paths under `tdd.local_paths` (the read-only copy at the pinned commit `tdd.short_sha`; linked files under `tdd.assets`); if `tdd.sections` is set, those sections are the ones that apply, and the rest is background. If `tdd.snapshot_ready` is false, `design-sync` could not fetch it: stop and show its error;
+   - the TDD at `tdd.local_paths` and the BDD at `basic_design_docs.local_paths` (read-only copies at their pinned commits; linked files are in each entry's `assets`). Focus on selected sections. If a document's `snapshot_ready` is false, stop and show its error;
    - `inputs/task.md` and `questions.md` (including any answers the developer added) at the paths printed under `files`;
    - `.github/copilot-instructions.md` for architecture, folders and conventions.
 
@@ -27,8 +27,8 @@ You write the implementation plan. You do not write production code in this step
 4. **Write the plan.** If `plan.md` already exists, ask whether to update it or start over; if `status.reviews.plan.state` is `approved`, tell the developer that any change needs their approval again. Copy [the plan template](./plan-template.md) to `plan.md` in the feature folder and fill every section:
    - Every AC appears in the **AC coverage** table with the change that satisfies it and how it will be tested.
    - **Files to change** lists real paths. Mark new files `(new)`.
-   - Anything that differs from the TDD goes under **Deviations from the TDD**, with the reason. Never diverge silently. If there are none, write "None".
-   - The TDD line names the path(s), `tdd.short_sha` and `tdd.repo_name`. If `design-sync` reported the TDD outdated and the developer kept the pin, say so under **Risks**.
+   - Anything that differs from the task TDD or project-configured BDD goes under **Deviations from the design docs**, with the reason. Never diverge silently. If there are none, write "None".
+   - The design-doc lines name selected TDD/BDD paths, pinned short SHAs and repo. If `design-sync` reported either outdated and the developer kept the pin, say so under **Risks**.
    - Keep it short: a reviewer should read it in five minutes.
 
 5. **Self-check before saving.**

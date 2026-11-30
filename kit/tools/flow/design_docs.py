@@ -94,19 +94,34 @@ def _read_json(path):
 def load_config(flow_dir):
     """Team settings from .flow-kit/config.json; the developer's repo URL override from
     .flow-kit/.local/config.json (used only when it names the same repo)."""
-    team = _read_json(flow_dir / CONFIG_FILE).get(CONFIG_KEY) or {}
+    team_data = _read_json(flow_dir / CONFIG_FILE)
+    team = team_data.get(CONFIG_KEY) or {}
     local = _read_json(flow_dir / LOCAL_CONFIG_FILE).get(CONFIG_KEY) or {}
+    basic = team_data.get("basic_design_docs") or {}
+    if not isinstance(basic, dict):
+        raise DesignError("config", "basic_design_docs in config.json must be a JSON object.")
     repo = (team.get("repo") or "").strip()
     if repo:
         check_url(repo)
     local_repo = (local.get("repo") or "").strip()
     if local_repo:
         check_url(local_repo, allow_local=True)
-    return {"repo": repo, "subpath": normalise_subpath(team.get("subpath") or ""),
-            "branch": normalise_branch(team.get("branch") or DEFAULT_BRANCH), "local_repo": local_repo}
+    return {
+        "repo": repo,
+        "subpath": normalise_subpath(team.get("subpath") or ""),
+        "branch": normalise_branch(team.get("branch") or DEFAULT_BRANCH),
+        "local_repo": local_repo,
+        "basic_design_docs": {
+            "subpath": normalise_subpath(basic.get("subpath") or ""),
+            "branch": normalise_branch(team.get("branch") or DEFAULT_BRANCH),
+            "path": check_doc_path(basic["path"]) if basic.get("path") else "",
+        },
+    }
 
 
-def write_config(path, repo=None, subpath=None, branch=None, allow_local=False):
+def write_config(path, repo=None, subpath=None, branch=None, basic_subpath=None,
+                 basic_doc=None,
+                 allow_local=False):
     """Merge design_docs settings into a config file, keeping other keys."""
     data = _read_json(path)
     section = dict(data.get(CONFIG_KEY) or {})
@@ -116,6 +131,19 @@ def write_config(path, repo=None, subpath=None, branch=None, allow_local=False):
         section["subpath"] = normalise_subpath(subpath)
     if branch is not None:
         section["branch"] = normalise_branch(branch)
+    if isinstance(data.get("basic_design_docs"), dict):
+        data["basic_design_docs"].pop("branch", None)
+    if basic_subpath is not None or basic_doc is not None:
+        current_basic = data.get("basic_design_docs") or {}
+        if not isinstance(current_basic, dict):
+            raise DesignError("config", "basic_design_docs in config.json must be a JSON object.")
+        basic = dict(current_basic)
+        basic.pop("branch", None)
+        if basic_subpath is not None:
+            basic["subpath"] = normalise_subpath(basic_subpath)
+        if basic_doc is not None:
+            basic["path"] = check_doc_path(basic_doc)
+        data["basic_design_docs"] = basic
     data[CONFIG_KEY] = section
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as f:
@@ -291,13 +319,17 @@ def repo_name(url):
 # ---------------------------------------------------------------- paths
 
 def normalise_subpath(raw):
+    if not isinstance(raw, str):
+        raise DesignError("config", "Design-doc search folders must be strings.")
     raw = (raw or "").strip().replace("\\", "/").strip("/")
     return check_doc_path(raw, kind="subpath") if raw else ""
 
 
 def normalise_branch(raw):
     """A valid, fully qualified Git branch name without requiring a remote."""
-    branch = (raw or "").strip()
+    if not isinstance(raw, str):
+        raise DesignError("config", "Design-doc branch names must be strings.")
+    branch = raw.strip()
     invalid = (
         not branch or branch.startswith("-") or branch.startswith("/") or branch.endswith("/")
         or branch.endswith(".") or ".." in branch or "//" in branch or "@{" in branch
@@ -313,6 +345,9 @@ def normalise_branch(raw):
 
 def check_doc_path(raw, kind="path"):
     """A clean POSIX path relative to the design repo root, or DesignError."""
+    if not isinstance(raw, str):
+        raise DesignError(kind, f"Invalid design doc {kind} {raw!r}: give a path relative to the root "
+                                  "of the design-docs repo.")
     path = (raw or "").strip().replace("\\", "/")
     while path.startswith("./"):
         path = path[2:]

@@ -42,13 +42,13 @@ Everything you know about the feature comes from the PR description, the TDD (fr
    Use the `review_file` path from the first command, and the paths under `feature_record.files` if `feature_record` is set; never search under `.flow-kit/`. `scope` lists code in `files` and the record's changes in `flow_kit_files`. If `files` is empty, say so and stop.
 
 5. **Read the context.**
-   - The PR description. A description written by `/flow-pr` ends with `Prepared with flow-kit /flow-pr` and has these sections: Acceptance criteria, Approach, Deviations from the TDD, AC coverage, Developer testing (DT), Self-review, Developer sign-offs, Reviewer focus.
-   - If those sections are missing, the PR was not prepared with `/flow-pr`. Ask the reviewer for the TDD path in the design-docs repo (and its commit, if known) and the acceptance criteria. If they do not have them, continue with the diff alone and list what was missing under **Not reviewed**.
-   - The TDD at the commit the author pinned. Run `python3 tools/flow/flow.py design-fetch` (no arguments: it uses `tdd` from the committed `feature.json`); without a record, pass the description's reference: `design-fetch --sha <commit> --path <path> [--path ...]`. It never changes the author's record. Read the files at `tdd.local_paths` (focus on the listed sections).
-     - If `feature_record.tdd` and the description name different paths or commits, that is a finding (Architect).
-     - If it fails with `path_not_found` or `sha_not_found`, or `tdd.on_main` is false, record a Major finding: the PR's design reference is missing or not from `main`.
-     - If it fails with `auth`, `network` or `timeout`, it is not the author's fault: show the `next_step` (the reviewer signs in with `design-sync --interactive` in their own terminal) and list the TDD under **Not reviewed**.
-     - If `tdd.outdated` is true, the TDD changed on `main` after the pin: tell the reviewer (`note`) and check that the description's **Design doc status** discloses it. Undisclosed drift is a Minor finding; drift that changes what an AC requires is a Question for the reviewer to raise.
+   - The PR description. A description written by `/flow-pr` ends with `Prepared with flow-kit /flow-pr` and has these sections: Acceptance criteria, Approach, Deviations from the design docs, AC coverage, Developer testing (DT), Self-review, Developer sign-offs, Reviewer focus.
+   - If those sections are missing, the PR was not prepared with `/flow-pr`. Ask the reviewer for the TDD and BDD paths in the design-docs repo (and commits, if known) and the acceptance criteria. If they do not have them, continue with the diff alone and list what was missing under **Not reviewed**.
+   - The task TDD and project BDD at the commits the author pinned. Run `design-fetch` and `basic-design-fetch`. Without a record, pass the description's `--sha` and `--path` to the corresponding command. These commands do not change the author's record. Read returned local paths and applicable sections.
+     - If the committed `tdd` or `basic_design_docs` record and the description disagree on selected paths or commits, that is a finding (Architect).
+     - If a fetch fails with `path_not_found` or `sha_not_found`, or a pinned commit is no longer in its configured branch history, record a Major finding: the PR's design reference is missing or off-branch.
+     - If it fails with `auth`, `network` or `timeout`, it is not the author's fault: show the `next_step` (the reviewer signs in with `design-sync --interactive` in their own terminal) and list the affected design doc under **Not reviewed**.
+     - If the TDD or BDD is outdated, tell the reviewer (`note`) and check that the description's **Design doc status** discloses it. Undisclosed drift is a Minor finding; drift that changes what an AC requires is a Question for the reviewer to raise.
    - `.github/copilot-instructions.md` and the files in `.github/instructions/`.
    - If `feature_record` is set: `inputs/task.md`, `plan.md`, `review.md`, `dt-testcases.csv` and `feature.json` at the printed paths.
 
@@ -56,8 +56,8 @@ Everything you know about the feature comes from the PR description, the TDD (fr
 
 7. **Check the PR description against the code.** The description contains the author's claims; verify them:
    - every AC appears in **AC coverage**, and each named unit test exists and really asserts that AC;
-   - the code follows the pinned TDD, and every difference is listed under **Deviations from the TDD**;
-   - **Design doc status** matches what `design-fetch` reports;
+   - the code follows selected pinned TDD/BDD documents, and every difference is listed under **Deviations from the design docs**;
+   - **Design doc status** matches what both fetch commands report;
    - **DT** shows every case passed, or explains why not;
    - each `Won't fix` reason under **Self-review** is acceptable.
 
@@ -86,7 +86,7 @@ Everything you know about the feature comes from the PR description, the TDD (fr
 
    | Persona file says | Use |
    | --- | --- |
-   | plan.md | `plan.md`, or Approach and Deviations from the TDD |
+   | plan.md | `plan.md`, or Approach and Deviations from the design docs |
    | task.md, the ACs | `inputs/task.md`, or Acceptance criteria |
    | DT workbook | `dt-testcases.csv`, or Developer testing (DT) |
 

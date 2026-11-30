@@ -25,19 +25,25 @@ inputs/task.md. /flow-steps splits the work into implementation steps (S001, S00
 Commands
   init                              create the .flow-kit/ layout (committed .gitignore,
                                     .gitattributes and README.md; ignored .local/)
-  design-config [--repo URL] [--subpath P] [--branch BRANCH] [--local]
+  design-config [--repo URL] [--subpath P] [--branch BRANCH]
+                [--basic-design-doc PATH] [--basic-design-subpath P]
+                [--local]
                                     show or set the design-docs repo (.flow-kit/config.json;
                                     --local: this machine's URL override in .local/)
   design-list [--match TEXT ...] [--all] [--offline]
                                     list or search design docs on the configured branch
-  start <ID> <slug> --tdd PATH [--tdd PATH ...] [--tdd-sections TEXT] [--reopen] [--offline]
-                                    create .flow-kit/<ID>-<slug>/ and pin the design doc(s)
-                                    (paths in the design-docs repo) at the latest configured branch commit
+  basic-design-list [--match TEXT ...] [--all] [--offline]
+                                    list or search basic design docs on their configured branch
+  start <ID> <slug> [--tdd PATH] [--reopen] [--offline]
+                                    create .flow-kit/<ID>-<slug>/ and pin the task TDD and
+                                    project-configured BDD at their latest configured branch commits
   design-sync [--repin] [--offline] [--interactive]
                                     fetch main, refresh the pinned docs' local copy and
                                     report drift; --repin moves the pin to the latest main
   design-fetch [--sha SHA --path PATH ...] [--offline]
                                     read-only copy of design docs at a commit, for reviewers
+  basic-design-fetch [--sha SHA --path PATH ...] [--offline]
+                                    read-only copy of basic design docs at a commit
   status                            show the active feature, progress, sign-offs and next step
   gate <plan|steps|implement|dt|review|pr>
                                     exit 1 with next_step if that step's prerequisites,
@@ -355,7 +361,10 @@ def design_config(root):
     try:
         return design_docs.load_config(root / FLOW_DIR), None
     except design_docs.DesignError as exc:
-        return {"repo": "", "subpath": "", "branch": design_docs.DEFAULT_BRANCH, "local_repo": ""}, exc
+        return {
+            "repo": "", "subpath": "", "branch": design_docs.DEFAULT_BRANCH, "local_repo": "",
+            "basic_design_docs": {"subpath": "", "branch": design_docs.DEFAULT_BRANCH, "path": ""},
+        }, exc
 
 
 def design_fail(exc, **extra):
@@ -367,8 +376,17 @@ def feature_tdd(feature):
     return tdd if isinstance(tdd, dict) else {}
 
 
+def feature_basic_design_docs(feature):
+    docs = feature.get("basic_design_docs")
+    return docs if isinstance(docs, dict) else {}
+
+
 def tdd_event(tdd):
     return {key: tdd.get(key) for key in ("repo", "branch", "paths", "sha", "sections")}
+
+
+def basic_design_docs_event(docs):
+    return {key: docs.get(key) for key in ("repo", "branch", "paths", "sha", "sections")}
 
 
 def describe_change(change):
@@ -397,28 +415,28 @@ def drift_note(state):
     return None
 
 
-def tdd_state(root, feature, snapshot=True):
-    """The feature's pinned design doc(s), offline: drift is judged against the pinned/configured branch as last fetched.
-    With snapshot=True, writes the pinned files' read-only copy if the commit is cached."""
+def design_document_state(root, feature, entry_key="tdd", snapshot=True):
+    """Return one design-document pin's status and materialize cached read-only copies."""
     config, error = design_config(root)
-    tdd = feature_tdd(feature)
-    repo = tdd.get("repo") or config["repo"] or None
-    sha = tdd.get("sha") or None
-    paths = [p for p in tdd.get("paths") or [] if isinstance(p, str)]
+    docs = feature_tdd(feature) if entry_key == "tdd" else feature_basic_design_docs(feature)
+    doc_config = config if entry_key == "tdd" else config["basic_design_docs"]
+    repo = docs.get("repo") or config["repo"] or None
+    sha = docs.get("sha") or None
+    paths = [p for p in docs.get("paths") or [] if isinstance(p, str)]
     state = {
-        "configured": bool(config["repo"]),
+        "configured": bool(config["repo"] and (entry_key == "tdd" or doc_config.get("path"))),
         "config_error": error.message if error else None,
         "repo": repo,
         "repo_name": design_docs.repo_name(repo) if repo else None,
-        "repo_matches_config": not tdd.get("repo") or not config["repo"]
-        or design_docs.same_repo(tdd["repo"], config["repo"]),
+        "repo_matches_config": not docs.get("repo") or not config["repo"]
+        or design_docs.same_repo(docs["repo"], config["repo"]),
         "web": design_docs.web_base(repo) if repo else None,
-        "branch": tdd.get("branch") or config["branch"],
+        "branch": docs.get("branch") or doc_config["branch"],
         "paths": paths,
-        "sections": tdd.get("sections") or "",
+        "sections": docs.get("sections") or "",
         "sha": sha,
         "short_sha": sha[:12] if sha else None,
-        "pinned_at": tdd.get("pinned_at"),
+        "pinned_at": docs.get("pinned_at"),
         "links": [design_docs.web_link(repo, sha, p) for p in paths] if sha and design_docs.web_base(repo) else [],
         "local_paths": [],
         "local_paths_abs": [],
@@ -459,6 +477,14 @@ def tdd_state(root, feature, snapshot=True):
     return state
 
 
+def tdd_state(root, feature, snapshot=True):
+    return design_document_state(root, feature, "tdd", snapshot)
+
+
+def basic_design_docs_state(root, feature, snapshot=True):
+    return design_document_state(root, feature, "basic_design_docs", snapshot)
+
+
 def sync_main(root, repo, config, offline=False, interactive=False):
     """Fetch the design repo's configured branch into the cache. On a network or sign-in failure,
     fall back to that branch as last fetched. Return (cache, warning or None); fail if uncached."""
@@ -491,6 +517,18 @@ def last_design_main(folder):
             continue
         if isinstance(event, dict) and event.get("design_main"):
             return event["design_main"]
+    return None
+
+
+def last_basic_design_main(folder):
+    """The BDD branch commit last recorded in events.jsonl, if any."""
+    for line in reversed(read(folder / EVENTS_FILE).splitlines()):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("event") == "basic-design-sync":
+            return event.get("basic_design_main")
     return None
 
 
@@ -893,22 +931,24 @@ def commits_gate(state):
 
 # ---------------------------------------------------------------- commands
 
-def pin_design_docs(root, config, requested, offline):
-    """Pin the requested design doc paths at the latest configured branch. Return (tdd fields, warnings)."""
+def pin_design_docs(root, config, requested, offline, entry_key="tdd"):
+    """Pin document paths at the latest configured branch. Return (record, warnings)."""
+    doc_config = config if entry_key == "tdd" else config["basic_design_docs"]
+    sync_config = {**config, "branch": doc_config["branch"]}
     try:
         design_docs.check_url(config["repo"])
     except design_docs.DesignError as exc:
         design_fail(exc)
-    cache, warning = sync_main(root, config["repo"], config, offline=offline)
+    cache, warning = sync_main(root, config["repo"], sync_config, offline=offline)
     latest = cache.main()
     missing = [p for p in requested if not cache.is_blob(latest, p)]
     if missing:
-        fail(f"Not found on {config['branch']} of the design-docs repo: {', '.join(missing)}.",
+        fail(f"Not found on {doc_config['branch']} of the design-docs repo: {', '.join(missing)}.",
              error_kind="path_not_found", repo=config["repo"], missing=missing,
              next_step="Paths are relative to the root of the design-docs repo. Search with "
                        "python3 tools/flow/flow.py design-list --match <text>. A new doc must be merged "
-                       f"to {config['branch']} first.")
-    pinned = {"repo": config["repo"], "branch": config["branch"], "paths": requested,
+                       f"to {doc_config['branch']} first.")
+    pinned = {"repo": config["repo"], "branch": doc_config["branch"], "paths": requested,
               "sha": latest, "pinned_at": now_utc()}
     return pinned, [warning] if warning else []
 
@@ -937,6 +977,17 @@ def cmd_start(args):
                  "(e.g. <slug>-followup), or add --reopen to continue this one.")
         reopened = True
 
+    basic_config = config["basic_design_docs"]
+    if not basic_config["path"]:
+        if not config["repo"]:
+            fail("A Basic Design Document is required; configure the design-docs repo and project BDD path.",
+                 error_kind="not_configured",
+                 next_step="Run design-config --repo <Azure Repos URL> --basic-design-doc <path>.")
+        fail("A project Basic Design Document path must be configured before starting a feature.",
+             error_kind="missing_basic_design_doc",
+             next_step="Set the project BDD path with python3 tools/flow/flow.py design-config "
+                       "--basic-design-doc <path>.")
+
     layout = ensure_layout(root)
     old = feature_tdd(feature)
     tdd = dict(old) if old.get("sha") else {"paths": []}
@@ -948,6 +999,22 @@ def cmd_start(args):
         tdd = {**fields, "sections": old.get("sections") or ""}
         pinned = True
     tdd["sections"] = args.tdd_sections.strip() if args.tdd_sections is not None else (old.get("sections") or "")
+
+    old_basic = feature_basic_design_docs(feature)
+    basic_docs = dict(old_basic) if old_basic.get("sha") else {"paths": []}
+    basic_pinned = False
+    basic_requested = [basic_config["path"]]
+    if not (
+        old_basic.get("sha") and old_basic.get("paths") == basic_requested
+        and design_docs.same_repo(old_basic.get("repo"), config["repo"])
+        and old_basic.get("branch", design_docs.DEFAULT_BRANCH) == basic_config["branch"]
+    ):
+        fields, basic_warnings = pin_design_docs(root, config, basic_requested, args.offline, "basic_design_docs")
+        warnings.extend(basic_warnings)
+        basic_docs = {**fields, "sections": old_basic.get("sections") or ""}
+        basic_pinned = True
+    basic_docs["sections"] = (args.basic_design_sections.strip()
+                              if args.basic_design_sections is not None else (old_basic.get("sections") or ""))
 
     (folder / "inputs").mkdir(parents=True, exist_ok=True)
     created = []
@@ -968,12 +1035,17 @@ def cmd_start(args):
     if branch and branch != "HEAD":
         feature["branch"] = branch
     feature["tdd"] = tdd
+    feature["basic_design_docs"] = basic_docs
     save_feature(folder, feature)
     event = {"tdd": tdd_event(tdd)}
+    if basic_docs.get("sha"):
+        event["basic_design_docs"] = basic_design_docs_event(basic_docs)
     if pinned:
         event["design_main"] = tdd["sha"]
         if old.get("sha") and old["sha"] != tdd["sha"]:
             event["previous_sha"] = old["sha"]
+    if basic_pinned:
+        event["basic_design_branch"] = basic_docs["branch"]
     append_event(folder, "reopen" if reopened else "start" if new else "restart", **event)
 
     write(root / FLOW_DIR / ACTIVE_FILE, folder.name + "\n")
@@ -989,14 +1061,21 @@ def cmd_start(args):
     if others:
         warnings.append(f"Other feature records exist for {feature_id}: {', '.join(others)}.")
     state = tdd_state(root, feature)
+    basic_state = basic_design_docs_state(root, feature)
     if not state["configured"]:
-        warnings.append("The design-docs repo is not configured: "
-                        "python3 tools/flow/flow.py design-config --repo <Azure Repos URL>.")
+        warnings.append("The design-docs repo and project BDD are not configured: "
+                        "python3 tools/flow/flow.py design-config --repo <Azure Repos URL> "
+                        "--basic-design-doc <path>.")
     if not state["paths"]:
         warnings.append("No TDD recorded. Re-run with --tdd <path in the design-docs repo>; "
                         "search with python3 tools/flow/flow.py design-list --match <text>.")
+    if not basic_state["paths"]:
+        warnings.append("No project Basic Design Document recorded. Configure it with "
+                        "python3 tools/flow/flow.py design-config --basic-design-doc <path>.")
     if state["note"]:
         warnings.append(state["note"])
+    if basic_state["note"]:
+        warnings.append(basic_state["note"])
 
     emit({
         "ok": True,
@@ -1007,6 +1086,8 @@ def cmd_start(args):
         "reopened": reopened,
         "pinned": pinned,
         "tdd": state,
+        "basic_design_pinned": basic_pinned,
+        "basic_design_docs": basic_state,
         "inputs": {"task": rel(task, root)},
         "expected_branch": expected,
         "tracking": tracking,
@@ -1021,13 +1102,23 @@ def setup_gate(state):
     if tdd["config_error"]:
         return f"Fix {FLOW_DIR}/config.json: {tdd['config_error']}"
     if not tdd["repo"]:
-        return "Configure the design-docs repo: python3 tools/flow/flow.py design-config --repo <Azure Repos URL>."
+        return ("Configure the design-docs repo and project BDD: python3 tools/flow/flow.py "
+                "design-config --repo <Azure Repos URL> --basic-design-doc <path>.")
     if not tdd["paths"] or not tdd["sha"]:
         return ("Record the TDD: run /flow-start with the path of the design doc in the design-docs repo "
                 "(search with python3 tools/flow/flow.py design-list --match <text>).")
     if tdd["missing"]:
         return (f"Not in the design-docs repo at the pinned commit {tdd['short_sha']}: " + ", ".join(tdd["missing"])
                 + ". Re-run /flow-start with the correct path.")
+    basic = state["basic_design_docs"]
+    if not basic["configured"]:
+        return ("Configure the project Basic Design Document: python3 tools/flow/flow.py "
+                "design-config --basic-design-doc <path>.")
+    if not basic["paths"] or not basic["sha"]:
+        return "Run /flow-start to pin the project-configured Basic Design Document."
+    if basic["missing"]:
+        return (f"Not in the design-docs repo at the pinned BDD commit {basic['short_sha']}: "
+                + ", ".join(basic["missing"]) + ". Re-run /flow-start with the correct BDD path.")
     if not state["task_filled"]:
         return "Fill inputs/task.md (/flow-start)."
     return None
@@ -1113,6 +1204,7 @@ def feature_state(root, folder, found_by):
         fail(f"Cannot read {paths['dt']}: {exc}")
     feature = load_feature(folder)
     tdd = tdd_state(root, feature)
+    basic_docs = basic_design_docs_state(root, feature)
     task_filled = has_content(paths["task"])
     state = {
         "ok": True,
@@ -1130,8 +1222,11 @@ def feature_state(root, folder, found_by):
             "uncommitted": uncommitted(root, folder),
         },
         "tdd": tdd,
+        "basic_design_docs": basic_docs,
         "task_filled": task_filled,
-        "inputs_filled": bool(tdd["paths"]) and bool(tdd["sha"]) and not tdd["missing"] and task_filled,
+        "inputs_filled": (bool(tdd["paths"]) and bool(tdd["sha"]) and not tdd["missing"]
+                          and bool(basic_docs["paths"]) and bool(basic_docs["sha"])
+                          and not basic_docs["missing"] and task_filled),
         "has_plan": paths["plan"].is_file(),
         "has_steps": paths["steps"].is_file(),
         "has_dt": paths["dt"].is_file(),
@@ -1435,10 +1530,17 @@ def cmd_complete(args):
         fail(f"DT workbook: {exc}")
     feature = load_feature(folder)
     tdd = state["tdd"]
+    basic_docs = state["basic_design_docs"]
     design = {"sha": tdd["sha"], "latest_main": tdd["latest_main"], "checked_at": tdd["checked_at"],
               "outdated": tdd["outdated"], "changed_since_pin": tdd["changed_since_pin"]}
     feature.update({"status": "completed", "completed_at": now_utc(),
                     "completed_head": git("rev-parse", "HEAD"), "completed_tdd": design})
+    if basic_docs["sha"]:
+        feature["completed_basic_design_docs"] = {
+            "sha": basic_docs["sha"], "latest_main": basic_docs["latest_main"],
+            "checked_at": basic_docs["checked_at"], "outdated": basic_docs["outdated"],
+            "changed_since_pin": basic_docs["changed_since_pin"],
+        }
     kit = feature.get("flow_kit") if isinstance(feature.get("flow_kit"), dict) else {}
     feature["flow_kit"] = {**kit, "completed_with": KIT_VERSION}
     if args.pr:
@@ -1466,7 +1568,8 @@ def cmd_list(args):
         features.append({"dir": rel(folder, root), "id": feature.get("id"), "status": feature.get("status"),
                          "created_at": feature.get("created_at"), "completed_at": feature.get("completed_at"),
                          "branch": feature.get("branch"), "pr": feature.get("pr"),
-                         "tdd_sha": feature_tdd(feature).get("sha")})
+                         "tdd_sha": feature_tdd(feature).get("sha"),
+                         "basic_design_sha": feature_basic_design_docs(feature).get("sha")})
     emit({"ok": True, "features": features})
 
 
@@ -1486,8 +1589,9 @@ def cmd_design_config(args):
     team, _ = design_config(root)
     try:
         if args.local:
-            if args.subpath is not None or args.branch is not None or not args.repo:
-                fail("--local sets only this machine's --repo URL override; subpath and branch are team settings.")
+            if (args.subpath is not None or args.branch is not None or args.basic_design_subpath is not None
+                    or args.basic_design_doc is not None or not args.repo):
+                fail("--local sets only this machine's --repo URL override; document settings are team settings.")
             design_docs.check_url(args.repo, allow_local=True)
             local = design_docs.is_local(args.repo)
             if local and not design_docs.local_path(args.repo).is_dir():
@@ -1501,13 +1605,20 @@ def cmd_design_config(args):
                          "e.g. its SSH URL instead of HTTPS, or a local clone of it.")
             design_docs.write_config(flow / design_docs.LOCAL_CONFIG_FILE, repo=args.repo, allow_local=True)
             written.append(rel(flow / design_docs.LOCAL_CONFIG_FILE, root))
-        elif args.repo is not None or args.subpath is not None or args.branch is not None:
+        elif any(value is not None for value in (args.repo, args.subpath, args.branch,
+                                                  args.basic_design_subpath, args.basic_design_doc)):
             design_docs.write_config(flow / design_docs.CONFIG_FILE, repo=args.repo,
-                                     subpath=args.subpath, branch=args.branch)
+                                     subpath=args.subpath, branch=args.branch,
+                                     basic_subpath=args.basic_design_subpath,
+                                     basic_doc=args.basic_design_doc)
             written.append(rel(flow / design_docs.CONFIG_FILE, root))
             if args.repo and team["repo"] and not design_docs.same_repo(team["repo"], args.repo):
-                pinned = [p.name for p in feature_folders(root)
-                          if design_docs.same_repo(feature_tdd(load_feature(p)).get("repo"), team["repo"])]
+                pinned = []
+                for folder in feature_folders(root):
+                    feature = load_feature(folder)
+                    if any(design_docs.same_repo(record.get("repo"), team["repo"])
+                           for record in (feature_tdd(feature), feature_basic_design_docs(feature))):
+                        pinned.append(folder.name)
                 if pinned:
                     warnings.append("Features pinned to the previous design repo keep reading it: "
                                     + ", ".join(pinned) + ".")
@@ -1517,7 +1628,8 @@ def cmd_design_config(args):
     repo = config["repo"] or None
     team_file = f"{FLOW_DIR}/{design_docs.CONFIG_FILE}"
     if not repo:
-        next_step = ("Configure the design-docs repo: python3 tools/flow/flow.py design-config --repo <URL>. "
+        next_step = ("Configure the design-docs repo and project BDD: python3 tools/flow/flow.py "
+                     "design-config --repo <URL> --basic-design-doc <path>. "
                      + design_docs.URL_HELP)
     else:
         next_step = f"Commit {team_file}." if team_file in written else None
@@ -1529,11 +1641,17 @@ def cmd_design_config(args):
         "web": design_docs.web_base(repo) if repo else None,
         "branch": config["branch"],
         "subpath": config["subpath"],
+        "basic_design_docs": config["basic_design_docs"],
         "local_override": config["local_repo"] or None,
         "fetch_url": design_docs.fetch_url(repo, config) if repo else None,
         "fetch_ref": (design_docs.source_ref(design_docs.fetch_url(repo, config), repo, config["branch"])
                       if repo and config["local_repo"]
                       else f"refs/heads/{config['branch']}" if repo else None),
+        "basic_design_fetch_ref": (
+            design_docs.source_ref(design_docs.fetch_url(repo, config), repo, config["basic_design_docs"]["branch"])
+            if repo and config["local_repo"]
+            else f"refs/heads/{config['basic_design_docs']['branch']}" if repo else None
+        ),
         "written": written,
         "warnings": warnings,
         "next_step": next_step,
@@ -1552,12 +1670,22 @@ def require_design_repo(root):
 
 
 def cmd_design_list(args):
+    return list_design_docs(args, "tdd")
+
+
+def cmd_basic_design_list(args):
+    return list_design_docs(args, "basic_design_docs")
+
+
+def list_design_docs(args, entry_key):
     root = repo_root()
     ensure_layout(root)
     config = require_design_repo(root)
-    cache, warning = sync_main(root, config["repo"], config, offline=args.offline)
+    doc_config = config if entry_key == "tdd" else config["basic_design_docs"]
+    sync_config = {**config, "branch": doc_config["branch"]}
+    cache, warning = sync_main(root, config["repo"], sync_config, offline=args.offline)
     latest = cache.main()
-    subpath = "" if args.all else config["subpath"]
+    subpath = "" if args.all else doc_config["subpath"]
     terms = [t.strip() for t in args.match or [] if t.strip()]
     try:
         files = cache.list_files(latest, subpath)
@@ -1579,7 +1707,7 @@ def cmd_design_list(args):
     emit({
         "ok": True,
         "repo": config["repo"],
-        "branch": config["branch"],
+        "branch": doc_config["branch"],
         "sha": latest,
         "subpath": subpath,
         "terms": terms,
@@ -1602,13 +1730,14 @@ def cmd_design_sync(args):
     folder, _ = find_feature(root)
     feature = load_feature(folder) if folder else {}
     tdd = feature_tdd(feature)
+    basic_docs = feature_basic_design_docs(feature)
     repo = tdd.get("repo") or config["repo"]
     branch = tdd.get("branch") or config["branch"]
     sync_config = {**config, "branch": branch}
     if not repo:
         require_design_repo(root)
-    if args.repin and not (folder and tdd.get("sha")):
-        fail("No pinned design doc for the active feature. Run /flow-start with --tdd first.")
+    if args.repin and not (folder and (tdd.get("sha") or basic_docs.get("sha"))):
+        fail("No pinned design docs for the active feature. Run /flow-start with a design-doc path first.")
     cache, warning = sync_main(root, repo, sync_config, offline=args.offline, interactive=args.interactive)
     url = design_docs.fetch_url(repo, config)
     sha = tdd.get("sha")
@@ -1618,8 +1747,31 @@ def cmd_design_sync(args):
         except design_docs.DesignError as exc:
             warning = exc.message
     latest = cache.main()
+    basic_cache = None
+    basic_warning = None
+    basic_latest = None
+    basic_branch = branch
+    basic_sha = basic_docs.get("sha")
+    basic_cache, basic_warning, basic_latest = cache, warning, latest
+    if basic_sha and not basic_warning and not basic_cache.has_commit(basic_sha):
+        try:
+            basic_cache.ensure_commit(basic_sha, url)
+        except design_docs.DesignError as exc:
+            basic_warning = exc.message
+    if args.repin and basic_sha:
+        if basic_warning:
+            fail(f"Cannot re-pin basic design docs without reaching the repository. {basic_warning}",
+                 error_kind="offline")
+        basic_paths = basic_docs.get("paths") or []
+        basic_changes = (basic_cache.changes(basic_sha, basic_latest, basic_paths)
+                         if basic_cache.has_commit(basic_sha) else None)
+        basic_missing = [p for p in basic_paths if not basic_cache.is_blob(basic_latest, p)]
+        if basic_missing:
+            fail(f"Not found on {basic_branch} of the design-docs repo: {', '.join(basic_missing)}.",
+                 error_kind="path_not_found", changed_since_pin=basic_changes or [],
+                 next_step="Re-run /flow-start with the updated basic design document path.")
     repinned = None
-    if args.repin:
+    if args.repin and sha:
         if warning:
             fail(f"Cannot re-pin without reaching the design repo. {warning}", error_kind="offline")
         paths = tdd.get("paths") or []
@@ -1637,36 +1789,74 @@ def cmd_design_sync(args):
             append_event(folder, "design-repin", tdd=tdd_event(tdd), previous_sha=sha, changed=changes,
                          design_main=latest)
             repinned = {"from": sha, "to": latest, "changed": changes}
+    basic_repinned = None
+    if args.repin and basic_sha and (
+            basic_latest != basic_sha or basic_docs.get("branch") != basic_branch):
+        basic_paths = basic_docs.get("paths") or []
+        basic_changes = basic_cache.changes(basic_sha, basic_latest, basic_paths)
+        basic_docs.update(sha=basic_latest, branch=basic_branch, pinned_at=now_utc())
+        feature["basic_design_docs"] = basic_docs
+        save_feature(folder, feature)
+        append_event(folder, "basic-design-repin", basic_design_docs=basic_design_docs_event(basic_docs),
+                     previous_sha=basic_sha, changed=basic_changes, basic_design_main=basic_latest)
+        basic_repinned = {"from": basic_sha, "to": basic_latest, "changed": basic_changes}
     state = tdd_state(root, load_feature(folder)) if folder and tdd.get("paths") else None
+    basic_state = (basic_design_docs_state(root, load_feature(folder))
+                   if folder and basic_docs.get("paths") else None)
     if (state and state["sha"] and not args.repin and not warning and latest
             and last_design_main(folder) != latest):
         append_event(folder, "design-sync", sha=state["sha"], design_main=latest, outdated=state["outdated"],
                      on_main=state["on_main"], changed_since_pin=state["changed_since_pin"])
+    if (basic_state and basic_state["sha"] and not args.repin and not basic_warning and basic_latest
+            and last_basic_design_main(folder) != basic_latest):
+        append_event(folder, "basic-design-sync", sha=basic_state["sha"], basic_design_main=basic_latest,
+                     outdated=basic_state["outdated"], on_branch=basic_state["on_main"],
+                     changed_since_pin=basic_state["changed_since_pin"])
+    tdd_note = state["note"] if state else None
+    basic_note = basic_state["note"] if basic_state else None
+    notes = list(dict.fromkeys(note for note in (tdd_note, basic_note) if note))
     emit({
         "ok": True,
         "repo": repo,
         "branch": branch,
         "latest_main": latest,
         "checked_at": cache.meta().get("last_fetch"),
-        "offline": bool(warning),
-        "warnings": [warning] if warning else [],
+        "offline": bool(warning or basic_warning),
+        "basic_branch": basic_branch,
+        "basic_latest": basic_latest,
+        "basic_checked_at": basic_cache.meta().get("last_fetch"),
+        "warnings": list(dict.fromkeys(item for item in (warning, basic_warning) if item)),
         "feature_dir": rel(folder, root) if folder else None,
         "repinned": repinned,
+        "basic_repinned": basic_repinned,
         "tdd": state,
-        "note": state["note"] if state else None,
+        "basic_design_docs": basic_state,
+        "tdd_note": tdd_note,
+        "basic_design_note": basic_note,
+        "note": "\n".join(notes) if notes else None,
     })
 
 
 def cmd_design_fetch(args):
+    return fetch_design_docs(args, "tdd")
+
+
+def cmd_basic_design_fetch(args):
+    return fetch_design_docs(args, "basic_design_docs")
+
+
+def fetch_design_docs(args, entry_key):
     root = repo_root()
     ensure_layout(root)
     config, error = design_config(root)
     if error:
         design_fail(error)
     folder, _ = find_feature(root, use_pointer=False)
-    recorded = feature_tdd(load_feature(folder)) if folder else {}
+    feature = load_feature(folder) if folder else {}
+    recorded = feature_tdd(feature) if entry_key == "tdd" else feature_basic_design_docs(feature)
     repo = recorded.get("repo") or config["repo"]
-    branch = recorded.get("branch") or config["branch"]
+    doc_config = config if entry_key == "tdd" else config["basic_design_docs"]
+    branch = recorded.get("branch") or doc_config["branch"]
     if not repo:
         require_design_repo(root)
     try:
@@ -1702,14 +1892,15 @@ def cmd_design_fetch(args):
         fail(f"Not in the design-docs repo at {full[:12]}: {', '.join(missing)}.", error_kind="path_not_found",
              repo=repo, sha=full, missing=missing)
     sections = recorded.get("sections", "") if not args.path else ""
-    state = tdd_state(root, {"tdd": {"repo": repo, "branch": branch, "paths": paths,
-                                     "sha": full, "sections": sections}})
+    state = design_document_state(root, {entry_key: {"repo": repo, "branch": branch, "paths": paths,
+                                                      "sha": full, "sections": sections}}, entry_key)
     emit({
         "ok": True,
         "source": "arguments" if args.sha or args.path else "feature record",
         "feature_dir": rel(folder, root) if folder else None,
-        "recorded": tdd_event(recorded) if recorded else None,
-        "tdd": state,
+        "recorded": (basic_design_docs_event(recorded) if entry_key == "basic_design_docs"
+                     else tdd_event(recorded)) if recorded else None,
+        entry_key: state,
         "warnings": warnings,
         "note": state["note"],
     })
@@ -1793,6 +1984,7 @@ def cmd_pr_review(args):
         reviews, pending = review_state(root, feature, parse_steps(feature / FILES["steps"]),
                                         parse_review(feature / FILES["review"]))
         record = {"dir": rel(feature, root), "status": data.get("status"), "tdd": tdd_event(feature_tdd(data)),
+                  "basic_design_docs": basic_design_docs_event(feature_basic_design_docs(data)),
                   "files": {key: rel(feature / sub, root) for key, sub in FILES.items() if (feature / sub).exists()},
                   "reviews": reviews, "review_pending": pending, "flow_kit": data.get("flow_kit")}
     emit({
@@ -1833,6 +2025,10 @@ def main():
     p.add_argument("--repo", metavar="URL", help="Azure Repos clone URL (HTTPS or SSH) of the design-docs repo")
     p.add_argument("--subpath", metavar="PATH", help="folder that design-list searches by default")
     p.add_argument("--branch", metavar="BRANCH", help="branch in the design-docs repo (default: main)")
+    p.add_argument("--basic-design-subpath", metavar="PATH",
+                   help="folder that basic-design-list searches by default")
+    p.add_argument("--basic-design-doc", metavar="PATH",
+                   help="project Basic Design Document path in the design-docs repo")
     p.add_argument("--local", action="store_true",
                    help="set this machine's URL for the same repo (e.g. SSH) or the path of a local clone "
                         "of it, in .flow-kit/.local/")
@@ -1844,18 +2040,26 @@ def main():
     p.add_argument("--offline", action="store_true", help="use the configured branch as last fetched")
     p.set_defaults(func=cmd_design_list)
 
-    p = sub.add_parser("start", help="create the feature record folder and pin the TDD")
+    p = sub.add_parser("basic-design-list", help="list or search basic design docs on their configured branch")
+    p.add_argument("--match", action="append", metavar="TEXT", help="text to find in paths or content")
+    p.add_argument("--all", action="store_true", help="search the whole repo, not only the configured subpath")
+    p.add_argument("--offline", action="store_true", help="use the configured branch as last fetched")
+    p.set_defaults(func=cmd_basic_design_list)
+
+    p = sub.add_parser("start", help="create the feature record folder and pin the TDD and Basic Design Document")
     p.add_argument("id")
     p.add_argument("slug")
     p.add_argument("--tdd", action="append", metavar="PATH",
                    help="design doc path in the design-docs repo (repeat for several files)")
     p.add_argument("--tdd-sections", metavar="TEXT",
                    help="sections of the TDD that apply, e.g. '3.2 Refunds; 3.4 Errors'")
+    p.add_argument("--basic-design-sections", metavar="TEXT",
+                   help="sections of the basic design doc that apply")
     p.add_argument("--reopen", action="store_true", help="continue a completed feature record")
     p.add_argument("--offline", action="store_true", help="pin the configured branch as last fetched")
     p.set_defaults(func=cmd_start)
 
-    p = sub.add_parser("design-sync", help="fetch main and report whether the pinned design docs changed")
+    p = sub.add_parser("design-sync", help="fetch configured branches and report design-document drift")
     p.add_argument("--repin", action="store_true", help="move the pin to the latest configured branch")
     p.add_argument("--offline", action="store_true", help="use the configured branch as last fetched")
     p.add_argument("--interactive", action="store_true",
@@ -1867,6 +2071,12 @@ def main():
     p.add_argument("--path", action="append", metavar="PATH", help="design doc path in the design-docs repo")
     p.add_argument("--offline", action="store_true", help="use the cached copy only")
     p.set_defaults(func=cmd_design_fetch)
+
+    p = sub.add_parser("basic-design-fetch", help="read-only copy of basic design docs at a commit (reviewers)")
+    p.add_argument("--sha", help="basic design docs commit, as named in the PR description")
+    p.add_argument("--path", action="append", metavar="PATH", help="basic design doc path in the repository")
+    p.add_argument("--offline", action="store_true", help="use the cached copy only")
+    p.set_defaults(func=cmd_basic_design_fetch)
 
     p = sub.add_parser("status", help="active feature, progress and next step")
     p.set_defaults(func=cmd_status)

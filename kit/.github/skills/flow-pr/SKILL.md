@@ -14,19 +14,19 @@ You write `pr-description.md` in the feature folder and mark the record complete
 
 1. **Check readiness.** Run `python3 tools/flow/flow.py status` (Windows: `py`).
    - If `ready_for_pr` is false, show `next_step` and ask whether to write a draft anyway. A draft starts with the line `> Draft: not ready for review. <reason>`. `ready_for_pr` includes the developer's sign-offs: if `review_pending` is not empty, name what still awaits their `/flow-approve`.
-   - Run `python3 tools/flow/flow.py design-sync` to check the design doc: it fetches the design-docs repo's `main` and compares it with the commit pinned at /flow-start. If it prints a `note`, show it to the developer **as a note, not a blocker**: the pinned TDD changed on `main` (or could not be checked). Never re-pin yourself; the developer decides, with `python3 tools/flow/flow.py design-sync --repin`. If it is `offline` or fails, show the warning or `next_step` and continue with the pinned copy; for sign-in, the developer runs `design-sync --interactive` in their own terminal. If the pinned TDD is outdated, ask whether to keep the pin (record the difference in the description) or re-pin first (`design-sync --repin`, then re-check `plan.md` and the code against the new version).
+   - Run `python3 tools/flow/flow.py design-sync` to check selected TDD and BDD pins against their configured branches. Show any drift notes without blocking. Never re-pin yourself; the developer decides with `design-sync --repin`. If offline, show the warning and use the pinned copies. If either pin is outdated, ask whether to keep it (describe the drift) or re-pin and re-check the plan and code.
 
 2. **Check the branch.** Read **Base branch** in `.github/copilot-instructions.md`, then run `python3 tools/flow/flow.py scope --base <base>`.
    - If `working_tree_clean` is false, warn that uncommitted changes, including changes to the feature folder, will not be in the PR and ask the developer to commit them first. Never commit for them.
    - Keep the list of changed files for the **Reviewer focus** section.
 
-3. **Read the sources** at the paths under `files`: `inputs/task.md`, `plan.md`, `steps.md`, `review.md`, and the pinned TDD at `tdd.local_paths` (sections under `tdd.sections`). Use the `status` DT summary for the DT results.
+3. **Read the sources** at the paths under `files`: `inputs/task.md`, `plan.md`, `steps.md`, `review.md`, the pinned task TDD at `tdd.local_paths`, and the project-configured pinned BDD at `basic_design_docs.local_paths` (respect each entry's applicable sections). Use the `status` DT summary for the DT results.
 
 4. **Write `pr-description.md`** in the feature folder from [the PR template](./pr-template.md). If the file exists, replace it: it must describe the code as it is now.
-   - **Self-contained.** Do not send the reviewer to `plan.md`, `steps.md`, `review.md` or other record files for information the description must carry. The TDD is the only document you point to for content: by its path in the design-docs repo, the pinned commit (`tdd.sha`) and its link from `tdd.links`; the template's **Record** field names the feature folder for audit.
+   - **Self-contained.** Do not send the reviewer to `plan.md`, `steps.md`, `review.md` or other record files for information the description must carry. Include the task TDD and project BDD paths, pinned commits and links; the template's **Record** field names the feature folder for audit.
    - **Acceptance criteria verbatim**, with their `AC-n` IDs, exactly as in `task.md`.
-   - **Deviations from the TDD:** copy every row from plan.md, plus any deviation introduced during implementation. Write "None" only if there are none.
-   - **Design doc status:** from `design-sync`: `up to date with main (checked <checked_at>)`, or `outdated: <files> changed on main since <short SHA> (main now <short SHA>)` with one line on whether the change affects this PR, or `not checked: <reason>`. Never omit it.
+   - **Deviations from design docs:** copy every row from plan.md, plus any deviation introduced during implementation. Write "None" only if there are none.
+   - **Design doc status:** report TDD and BDD drift from `design-sync` separately, naming the shared configured branch and each pin/latest short SHA; include one line on whether changes affect this PR, or why a check was not possible.
    - **AC coverage:** every AC, with the unit test names that prove it. Use real test names from the code.
    - **DT:** totals per AC and the devices used. List any case that is not `Pass`, with its reason.
    - **Self-review:** the personas run, the counts of findings fixed, and **every `Won't fix` finding with its reason**. A reviewer must not rediscover an issue you already decided on.

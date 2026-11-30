@@ -28,7 +28,7 @@ You analyse the active branch changes, acceptance criteria, and architecture to 
    - Stop if uncommitted changes exist or if the branch is behind `<integration_branch>` (unless the developer explicitly asks to proceed anyway).
 
 2. **Read context and diff against `<integration_branch>`.**
-   - Read the pinned TDD at `tdd.local_paths` (if present), `inputs/task.md`, `plan.md`, `steps.md`, `.github/copilot-instructions.md`, and the diff (`tools/flow/flow.py scope --base <integration_branch>` or `git diff <integration_branch>...HEAD`). Skip generated files and lockfiles (log them as `Out of Scope` in `scope_items`).
+   - Read the pinned TDD at `tdd.local_paths` and BDD at `basic_design_docs.local_paths`, plus `inputs/task.md`, `plan.md`, `steps.md`, `.github/copilot-instructions.md`, and the diff (`tools/flow/flow.py scope --base <integration_branch>` or `git diff <integration_branch>...HEAD`). Skip generated files and lockfiles (log them as `Out of Scope` in `scope_items`).
 
 3. **Design Developer Test Cases (definitions only — NO results).**
    - Cover Positive (AC happy paths), Negative/Failure, Edge/Boundary, Regression/Blast-Radius, Lifecycle/State (Android rotation/process death/R8; iOS `@MainActor`/`.task`/UIKit reuse), Security/Privacy, and Accessibility/UI.

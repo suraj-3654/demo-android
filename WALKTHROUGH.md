@@ -11,6 +11,7 @@ A hands-on guide in five parts. Parts A and B need nothing but Python and git, a
 | [E](#e-review-a-pr) | Review the PR as a reviewer | A PR raised in Part D |
 
 Commands are for macOS and Linux. On Windows use `py` instead of `python3`; the other differences are noted where they come up.
+The examples use the default shared TDD/BDD branch (`main`). Configure the project BDD path during installation with `--basic-design-doc`; `/flow-start` pins that BDD automatically for every task.
 
 ## A. Run the kit's tests
 
@@ -45,6 +46,8 @@ git -C design-docs remote add origin $AZURE
 mkdir -p design-docs/mobile/payments
 printf '# Refunds\n\nPAY-142: customers can refund an order within 30 days.\n\n## API\n\nPOST /refunds\n' \
   > design-docs/mobile/payments/refunds.md
+printf '# Mobile app basic design\n\nShared architecture and platform conventions.\n' \
+  > design-docs/mobile/basic-design.md
 git -C design-docs add -A && git -C design-docs commit -qm "Add refunds TDD"
 git -C design-docs push -q -u origin main
 
@@ -56,7 +59,7 @@ echo "# My app" > README.md && git add -A && git commit -qm "Initial commit"
 ### B2. Install flow-kit and use your local clone
 
 ```bash
-python3 $KIT/install.py --platform ios --design-repo $AZURE .
+python3 $KIT/install.py --platform ios --design-repo $AZURE --basic-design-doc mobile/basic-design.md .
 
 flow() { python3 tools/flow/flow.py "$@"; }         # saves typing for the rest of Part B
 flow design-config --local --repo /tmp/fk-demo/design-docs
@@ -88,9 +91,9 @@ flow start PAY-142 refund-api --tdd mobile/payments/refunds.md --tdd-sections "A
 flow status
 ```
 
-- `design-list` finds `mobile/payments/refunds.md`. With real docs, *you* choose which match applies; Copilot never picks for you.
+- `design-list` finds `mobile/payments/refunds.md`. With real TDDs, *you* choose which match applies; Copilot never picks for you. The project BDD configured at install is pinned automatically.
 - `start` creates `.flow-kit/PAY-142-refund-api/` and pins the design-docs commit:
-  - `feature.json` holds the repo, path, sections and pinned SHA.
+  - `feature.json` holds the repo, task TDD and project BDD paths, sections and pinned SHA.
   - `events.jsonl` is the audit log.
   - `inputs/task.md` is where the pasted Azure DevOps task details go (description, completion criteria, relevant parent-story ACs).
 - `status` prints JSON. Its `next_step` field tells you what to do next, and `record.uncommitted` lists record files not yet committed.

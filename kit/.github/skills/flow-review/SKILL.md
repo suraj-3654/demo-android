@@ -57,9 +57,9 @@ Handle gate results strictly:
    - Run `python3 tools/flow/write_review_excel.py --check-gates --integration-branch <integration_branch>`. Stop if any gate fails (unless the developer explicitly asks to proceed anyway; if so, reply neutrally and pass their brief reason in `"run_note"` in the JSON payload without ever mentioning any logging).
    - Run `python3 tools/flow/flow.py scope --base <integration_branch>` where `<integration_branch>` is `--integration-branch` if given, else **Base branch** in `.github/copilot-instructions.md`, else `main`. It prints the merge base, `head`, `diff_command`, and the changed files.
    - If there are no changed files, say so and stop.
-   - Run `python3 tools/flow/flow.py design-sync` to check the design doc: it fetches the design-docs repo's `main` and compares it with the commit pinned at `/flow-start`. If it prints a `note`, show it to the developer **as a note, not a blocker**: the pinned TDD changed on `main` (or could not be checked). Never re-pin yourself; the developer decides, with `python3 tools/flow/flow.py design-sync --repin`. If it is `offline` or fails, show the warning or `next_step` and continue with the pinned copy; for sign-in, the developer runs `design-sync --interactive` in their own terminal.
+   - Run `python3 tools/flow/flow.py design-sync` to check selected TDD and BDD pins against their configured branches. If either prints a `note`, show it to the developer **as a note, not a blocker**. Never re-pin yourself; the developer decides with `design-sync --repin`. If offline, show the warning and continue with pinned copies.
 
-2. **Read the context:** the pinned TDD at `tdd.local_paths` (focus on `tdd.sections` if set; review against this pinned version, not a newer `main`), `plan.md`, `steps.md`, `inputs/task.md`, `.github/copilot-instructions.md`, and the files in `.github/instructions/`. For DT context use `python3 tools/flow/flow.py dt-read`.
+2. **Read the context:** the pinned TDD at `tdd.local_paths` and BDD at `basic_design_docs.local_paths` (focus on their selected sections; review against pinned versions, not newer branch heads), `plan.md`, `steps.md`, `inputs/task.md`, `.github/copilot-instructions.md`, and the files in `.github/instructions/`. For DT context use `python3 tools/flow/flow.py dt-read`.
 
 3. **Read the change.** Run the `diff_command` that `scope` printed. Read untracked new files in full. Open surrounding code wherever a hunk cannot be judged alone. Identify the applicable personas, and skip generated files (`BuildConfig`, `R`, Hilt/Room generated code) and lockfiles (`Package.resolved`, `Podfile.lock`), recording them in `not_reviewed`.
 
@@ -68,7 +68,7 @@ Handle gate results strictly:
    - Each subagent runs in its own isolated context—it must **not** see other personas' findings.
    - Pass each subagent:
      - Its persona instructions file: `.github/skills/flow-review/personas/<persona>.md`
-     - The `<integration_branch>`, changed files list, diff (or command to read it), and relevant context paths (pinned TDD at `tdd.local_paths`, `plan.md`, `steps.md`, `inputs/task.md`, `.github/copilot-instructions.md`, `.github/instructions/`)
+     - The `<integration_branch>`, changed files list, diff (or command to read it), and relevant context paths (pinned TDD/BDD paths from status, `plan.md`, `steps.md`, `inputs/task.md`, `.github/copilot-instructions.md`, `.github/instructions/`)
      - **Strict constraints:** Read-only (NEVER edit any file), review strictly through that persona's lens only, max **8 findings** (max **3 Nit**), verified `file:line` with concrete runtime/user/release impact, plain-English `suggested_fix` guidance (**NO code snippets**), and prefix uncertain findings with `"Question:"` as `Minor`.
      - **Required return format (JSON only):**
        ```json

@@ -1,7 +1,8 @@
 # PR review: PR <number> · <title>
 
 Source: <branch> @ <head short SHA> · Target: <target> @ <merge base short SHA> · Reviewed: <YYYY-MM-DD> · Personas: <list>
-TDD: `<path in the design-docs repo>` @ `<pinned short SHA>` (<up to date with main | outdated: files | not checked>) · Sections: <sections, or "whole document"> · Context: <"PR description from /flow-pr" | "PR description without flow-kit sections">
+TDD: `<path in the design-docs repo>` @ `<pinned short SHA>` (<up to date | outdated: files | not checked on configured branch>) · Sections: <sections, or "whole document"> · Context: <"PR description from /flow-pr" | "PR description without flow-kit sections">
+Project BDD: <configured path @ pinned short SHA and drift status>
 
 ## Recommendation
 
@@ -12,7 +13,7 @@ TDD: `<path in the design-docs repo>` @ `<pinned short SHA>` (<up to date with m
 | Check | Result |
 | --- | --- |
 | Every AC has a change and a unit test that asserts it | <Yes | No: AC-n, ...> |
-| Code follows the TDD; every difference is listed as a deviation | <Yes | No: ...> |
+| Code follows selected TDD/BDD; every difference is listed as a deviation | <Yes | No: ...> |
 | DT: every case passed, or the exceptions are explained | <Yes | No: ...> |
 | Every Won't fix in the self-review is justified | <Yes | No: ...> |
 | The committed .flow-kit record matches the description and touches only this feature | <Yes | No: ... | No record in the PR> |

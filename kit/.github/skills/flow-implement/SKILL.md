@@ -11,14 +11,14 @@ disable-model-invocation: true
 
 ## Steps
 
-1. **Find the feature.** Run `python3 tools/flow/flow.py status` (Windows: `py`). If `has_steps` is false, tell the developer to run /flow-steps and stop. Run `python3 tools/flow/flow.py gate implement`; if `ok` is false, show its `next_step` and stop. It is false until the developer has approved the clarifications, `plan.md` and `steps.md`, and the committed code of every step already done (`review_pending` lists what is waiting). This applies to `R-…` findings too. Then run `python3 tools/flow/flow.py design-sync` to check the design doc: it fetches the design-docs repo's `main` and compares it with the commit pinned at /flow-start. If it prints a `note`, show it to the developer **as a note, not a blocker**: the pinned TDD changed on `main` (or could not be checked). Never re-pin yourself; the developer decides, with `python3 tools/flow/flow.py design-sync --repin`. If it is `offline` or fails, show the warning or `next_step` and continue with the pinned copy; for sign-in, the developer runs `design-sync --interactive` in their own terminal.
+1. **Find the feature.** Run `python3 tools/flow/flow.py status` (Windows: `py`). If `has_steps` is false, tell the developer to run /flow-steps and stop. Run `python3 tools/flow/flow.py gate implement`; if `ok` is false, show its `next_step` and stop. It is false until the developer has approved the clarifications, `plan.md` and `steps.md`, and the committed code of every step already done (`review_pending` lists what is waiting). This applies to `R-…` findings too. Then run `python3 tools/flow/flow.py design-sync` to check the pinned TDD and BDD against their configured branches. Show drift notes without blocking. Never re-pin yourself; the developer decides with `design-sync --repin`. If offline, continue with pinned copies and show the warning.
 
 2. **Pick the work item.**
    - `S…` given: that step from `steps.md`. If it is already ticked, say so and stop.
    - `R-…` given: that finding from `review.md` (row in the Findings table). If its status is not Open, say so and stop.
    - Nothing given: the `next_step_id` from the `steps` object in status. If there is none, say all steps are done and suggest `/flow-dt`, `/flow-review` or `/flow-pr`, following status `next_step`.
 
-3. **Read the context.** `plan.md`, `inputs/task.md`, the work item (the step or finding), `.github/copilot-instructions.md`, and the files the step lists (or the file and line the finding points to). Read what those files directly depend on. Do not read the whole codebase.
+3. **Read the context.** `plan.md`, `inputs/task.md`, the work item (the step or finding), pinned TDD and BDD at the paths returned by `status`, `.github/copilot-instructions.md`, and the files the step lists (or the file and line the finding points to). Read what those files directly depend on. Do not read the whole codebase.
 
 4. **Make the change.**
    - Do the smallest change that meets the step's **done when** line, or that resolves the finding.

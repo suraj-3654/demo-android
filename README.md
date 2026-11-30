@@ -19,11 +19,11 @@ Copilot reads skills and instructions from `.github/` in the repo. That folder n
 Requirements: VS Code with GitHub Copilot Chat (agent mode), Python 3.8+, git, read access to the team's design-docs repo on Azure DevOps, and a working command-line build (`xcodebuild` for iOS, `./gradlew` for Android). Optional: the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`), which lets `/flow-pr-review` fetch PR details and check out PR branches.
 
 ```bash
-python3 install.py --platform ios     --design-repo https://dev.azure.com/contoso/Mobile/_git/design-docs ~/code/our-ios-app
-python3 install.py --platform android --design-repo git@ssh.dev.azure.com:v3/contoso/Mobile/design-docs ~/code/our-android-app
+python3 install.py --platform ios     --design-repo https://dev.azure.com/contoso/Mobile/_git/design-docs --basic-design-doc mobile/basic-design.md ~/code/our-ios-app
+python3 install.py --platform android --design-repo git@ssh.dev.azure.com:v3/contoso/Mobile/design-docs --basic-design-doc mobile/basic-design.md ~/code/our-android-app
 ```
 
-`--design-repo` records the design-docs repo in `.flow-kit/config.json`; add `--design-subpath mobile` to make `design-list` search one folder, and `--check-design` to fetch it once and confirm access. See [Design docs](#design-docs).
+`--design-repo` records the shared design-docs repo in `.flow-kit/config.json`; every installation connected to a design repo must also set its project BDD with `--basic-design-doc`. TDDs and BDDs use the same `--design-branch`; their search subpaths remain independently configurable with `--design-subpath` and `--basic-design-subpath`. See [Design docs](#design-docs).
 
 Then:
 
@@ -33,17 +33,17 @@ Then:
 
 ## Run a feature (developer)
 
-The TDD lives in the design-docs repo and must be merged to its `main` branch. `/flow-start` pins the commit, so the developer, the AI and the reviewer all read the same version. Every later step checks whether the TDD has changed on `main` since, and tells you; it never blocks.
+The Technical Design Document (TDD) and Basic Design Document (BDD) live in the design-docs repo. Both are required for every feature. `/flow-start` pins each document to its configured branch commit, so the developer, the AI and the reviewer read the same versions. Later steps check both pins for drift.
 
 | Step | Command | What you get | Your job |
 | --- | --- | --- | --- |
-| 1 | `/flow-start 12345 refund-api mobile/payments/refunds.md` | `.flow-kit/12345-refund-api/` with the TDD path, sections and pinned design-docs commit recorded, `inputs/task.md`; ACs numbered; `questions.md` | Choose the TDD (search with `flow.py design-list --match PAY-142`) and its sections; paste the Azure DevOps task details (description, completion criteria, relevant parent-story ACs); answer the questions; **approve**: `/flow-approve questions`; commit the folder |
+| 1 | `/flow-start 12345 refund-api mobile/payments/refunds.md` | `.flow-kit/12345-refund-api/` with the task TDD and project-configured BDD pins, `inputs/task.md`; ACs numbered; `questions.md` | Choose the task TDD (`design-list`) and applicable sections; the BDD is configured once for the project; paste the Azure DevOps task details; answer the questions; **approve**: `/flow-approve questions`; commit the folder |
 | 2 | `/flow-plan` | `plan.md`: approach, files, AC coverage, deviations, risks | Review and edit the plan; **approve**: `/flow-approve plan` |
 | 3 | `/flow-steps` | `steps.md`: small outcome-oriented steps with AC coverage, files, dependencies and verification | Check the coverage, order and size; **approve**: `/flow-approve steps` |
 | 4 | `/flow-implement S001` | Code and unit tests for one step, built and tested; step ticked | Review the diff, commit it with the feature folder; **approve**: `/flow-approve S001`; repeat for the next step |
 | 5 | `/flow-dt` | `dt-testcases.xlsx`: positive, negative, boundary and mobile cases per AC | Run them on simulator or device; enter results manually in Excel; run `flow.py dt-export` and commit the workbook and `dt-testcases.csv` |
 | 6 | `/flow-review` | `review.md`: your self-review, with findings from six personas with severity, file:line and fix | Commit `review.md`; fix with `/flow-implement R-01`; re-run a persona with `/flow-review security` |
-| 7 | `/flow-pr` | `pr-description.md`: ACs, TDD reference (path, pinned commit, link) and whether it changed on `main`, deviations, AC coverage, DT results, self-review outcome; at most 3,500 characters. The record is marked complete | Commit the feature folder, push, create the PR in Azure DevOps, paste the description, link the Azure DevOps task |
+| 7 | `/flow-pr` | `pr-description.md`: ACs, selected TDD/BDD references and branch drift, deviations, AC coverage, DT results, self-review outcome; at most 3,500 characters. The record is marked complete | Commit the feature folder, push, create the PR in Azure DevOps, paste the description, link the Azure DevOps task |
 
 The ID is the Azure DevOps Task number (`12345`) or a ticket key (`PAY-142`). One feature record is one Azure DevOps Task; "step" always means flow-kit's own breakdown in `steps.md`. Work on a branch named `feature/<ID>-<slug>`; the tools use it to find the feature folder.
 
@@ -88,7 +88,7 @@ Run `/flow-pr-review 1234` with the PR number. It:
 1. Fetches the PR's title, description and branches with `az repos pr show`, or asks you to paste them.
 2. Offers to check out the PR branch; it never touches uncommitted work.
 3. Checks the PR description against the code: every AC has a test, deviations from the TDD are listed, DT passed, `Won't fix` reasons hold up. When the PR contains the feature's `.flow-kit` record, also checks that the record matches the description, that the author signed off every output, and that no other feature's record changed.
-4. Reviews the diff with the same personas as `/flow-review`, reading the TDD from the design-docs repo at the commit the author pinned (`flow.py design-fetch`), and notes if it has changed on `main` since.
+4. Reviews the diff with the same personas as `/flow-review`, reading selected TDD/BDD files at the commits the author pinned (`design-fetch` / `basic-design-fetch`), and notes any drift from their configured branches.
 5. Writes `.flow-kit/.local/pr-reviews/PR-1234/review.md`, which stays on your machine and is never committed, and prints each finding as a ready-to-paste PR comment, with a recommendation using Azure DevOps vote names (Approve, Approve with suggestions, Wait for author).
 
 It never posts comments or votes; you decide what to post. Run it again after the author pushes fixes: earlier findings are marked `Resolved` or kept `Open`.
@@ -113,12 +113,13 @@ All commands print JSON. Skills call them; you rarely need to.
 | Command | Does |
 | --- | --- |
 | `init` | Create the `.flow-kit/` layout: committed `.gitignore`, `.gitattributes` and `README.md`, ignored `.local/`. `install.py` runs it |
-| `design-config [--repo <URL>] [--subpath <folder>] [--local]` | Show or set the design-docs repo in `.flow-kit/config.json`; `--local` sets this machine's URL for the same repo (e.g. SSH), or the path of a local clone of it, in `.flow-kit/.local/` |
-| `design-list [--match <text> ...] [--all]` | List or search design docs on `main` (paths and content) |
-| `start <ID> <slug> --tdd <path> [--tdd-sections "..."] [--reopen] [--offline]` | Create the feature folder and task file; pin the TDD path(s) at the latest `main` of the design-docs repo; record the sections; warn if git would ignore the records. `--reopen` continues a completed record |
-| `design-sync [--repin] [--interactive]` | Fetch `main`, refresh the pinned TDD's local copy and report whether it changed (`note`); records newly seen changes in `events.jsonl`. `--repin` moves the pin to the latest `main`; `--interactive` lets git ask you to sign in |
-| `design-fetch [--sha <commit> --path <path> ...]` | Reviewer: read-only copy of the TDD at the pinned commit (from the PR's record, or the PR description); never changes the record |
-| `status` | Active feature, pinned TDD (and whether it changed on `main` as of the last fetch; no network), which artifacts exist, sign-offs (`reviews`, `review_pending`), step, DT and review counts, DT CSV freshness, PR description length, uncommitted record files, next step |
+| `design-config [--repo <URL>] [--subpath <folder>] [--branch <branch>] [--basic-design-doc <path>] [--basic-design-subpath <folder>] [--local]` | Show or set `.flow-kit/config.json`; `--branch` applies to TDDs and BDDs; `--basic-design-doc` is the project-wide BDD path; `--local` sets this machine's URL override for the same repo |
+| `design-list [--match <text> ...] [--all]` | List or search TDDs on the configured TDD branch |
+| `basic-design-list [--match <text> ...] [--all]` | List or search Basic Design Documents on their configured branch |
+| `start <ID> <slug> [--tdd <path>] [--reopen] [--offline]` | Create the feature folder and task file; pin the task TDD and configured project BDD at their branch commits |
+| `design-sync [--repin] [--interactive]` | Fetch configured branches, refresh pinned copies and report drift for TDDs and BDDs. `--repin` moves both available pins to their latest branch commits |
+| `design-fetch [--sha <commit> --path <path> ...]` / `basic-design-fetch ...` | Reviewer: materialize the pinned TDD or BDD at its recorded commit without changing the feature record |
+| `status` | Active feature, pinned TDD and BDD (and drift from their configured branches as of the last fetch; no network), artifacts, sign-offs, progress, DT and review counts, and next step |
 | `gate <plan\|steps\|implement\|dt\|review\|pr>` | Fail with `next_step` unless that step's prerequisites and sign-offs are met; skills run it first |
 | `approve <questions\|plan\|steps\|S001\|R-01> [--note "..."] [--base develop]` | **You** sign off an output, in your own terminal (type the name to confirm); for a step or fixed finding, its committed code |
 | `approve <name> --preview` / `approve <name> --from-chat --expect <token>` | What `/flow-approve` runs: show what would be approved and its token (records nothing), then record the sign-off from chat only if it still matches the preview |
@@ -159,7 +160,7 @@ tools/flow/flow.py  tools/flow/design_docs.py  tools/flow/dt_workbook.py  tools/
     tmp/                           # scratch files, e.g. /flow-dt case input
     pr-reviews/PR-1234/review.md   # reviewer's working file
     config.json                    # optional: your own URL for the design-docs repo (e.g. SSH) or a local clone
-    design-docs/                   # cache of the design-docs repo's main and read-only TDD copies
+    design-docs/                   # branch-keyed caches and read-only snapshots of pinned TDD/BDD files
 ```
 
 ## Versions and upgrades
@@ -201,23 +202,23 @@ Each feature's `.flow-kit/<ID>-<slug>/` folder is committed on the feature branc
 
 - **What is committed:** each record notes the flow-kit version that wrote it (`kit` on every event; `flow_kit` in `feature.json`). The task details and ACs, questions, plan, steps, DT workbook and its CSV copy, self-review, PR description, `feature.json` and `events.jsonl`. Commit them with the code they describe: a step's tick lands in the same commit as its code.
 - **What is not:** `.flow-kit/.local/` holds your active feature pointer, scratch files and reviewer working files. Excel lock files (`~$*`) and interrupted workbook writes (`*.tmp`) are ignored too. `.flow-kit/.gitignore` sets this.
-- **`feature.json`** records the ID, slug, branch, the TDD (`tdd`: design-docs repo URL, paths, sections, pinned commit and time), `status` (`active` or `completed`) and, after `complete`, the commit, time and the TDD's drift at completion (`completed_tdd`).
-- **`events.jsonl`** gets one line per `start`, `approve`, `revoke`, `done`, `fixed`, `dt-generate`, `design-sync` (only when it sees a new `main` commit), `design-repin` and `complete`: UTC time, branch, `HEAD`, `git config user.name` and the details. Lines are only appended, and `.gitattributes` merges the file with `merge=union`, so the history survives both squash and merge commits.
+- **`feature.json`** records the ID, slug, branch, TDD (`tdd`) and BDD (`basic_design_docs`) paths, sections, branch, pinned commit and time, `status` (`active` or `completed`) and each document's drift at completion.
+- **`events.jsonl`** gets one line per `start`, `approve`, `revoke`, `done`, `fixed`, `dt-generate`, design sync/repin events and `complete`: UTC time, branch, `HEAD`, `git config user.name` and the details. Lines are only appended, and `.gitattributes` merges the file with `merge=union`, so the history survives both squash and merge commits.
 - **DT workbook:** the `.xlsx` is the source of truth and is marked binary. `dt-testcases.csv` is a readable copy for diffs and Azure DevOps; `flow.py status` reports it as `stale` until you run `dt-export`.
 - **Finishing:** `/flow-pr` runs `complete`, which marks the record `completed`. `/flow-start` refuses a completed record: use a new slug for follow-up work, or `--reopen` to continue it.
 - **Several features:** each feature has its own folder, so branches do not conflict. Only the active feature's folder is read; the active feature comes from the branch name (or the branch recorded in `feature.json`), never from a committed pointer. A PR should change only its own feature's folder; `scope` lists any other `.flow-kit` change under `flow_kit_outside_feature`.
 
 ## Design docs
 
-TDDs live in one design-docs git repo on Azure DevOps, separate from the app repo. flow-kit reads them only from its `main` branch: a draft TDD must be merged before a feature can pin it.
+TDDs and Basic Design Documents (BDDs) live in one design-docs git repo on Azure DevOps, separate from the app repo. Both document types use the same configured branch (default `main`) and have independently configurable search subpaths (default the repo root). A draft document must reach that branch before a feature can pin it.
 
-- **Configure** once per app repo: `install.py --design-repo <URL>` or `python3 tools/flow/flow.py design-config --repo <URL>`. HTTPS (`https://dev.azure.com/<org>/<project>/_git/<repo>`, or `https://<org>.visualstudio.com/...`) and SSH (`git@ssh.dev.azure.com:v3/<org>/<project>/<repo>`) both work. Commit `.flow-kit/config.json`. To use SSH while the team config uses HTTPS (or the reverse), run `design-config --local --repo <your URL>`; it must name the same repo.
-- **Local clone:** if you already have the design-docs repo cloned, point flow-kit at it on your machine only: `design-config --local --repo /path/to/design-docs`. One of the clone's git remotes must point at the team's design-docs repo. flow-kit then reads that remote's `main` (`origin/main`) from the clone, never your local branches, so only commits that reached `main` on Azure DevOps can be pinned. The clone is as current as its last `git fetch`/`git pull`; flow-kit never writes to it and needs no network or sign-in for it. The shared `.flow-kit/config.json` always holds the Azure DevOps URL.
+- **Configure** once per app repo during install: `install.py --design-repo <URL> --basic-design-doc <path>`, or later with `python3 tools/flow/flow.py design-config --repo <URL> --basic-design-doc <path>`. The BDD path is project-wide and is stored in `.flow-kit/config.json`; it is not selected per task. Use `--branch` to set the shared TDD/BDD branch, and `--subpath` / `--basic-design-subpath` for independent search folders, e.g. `design-config --branch architecture --basic-design-subpath basic`. The same repo URL is shared. HTTPS and SSH both work. Commit `.flow-kit/config.json`. To use SSH while the team config uses HTTPS (or the reverse), run `design-config --local --repo <your URL>`; it must name the same repo.
+- **Local clone:** if you already have the design-docs repo cloned, point flow-kit at it on your machine only: `design-config --local --repo /path/to/design-docs`. One of the clone's git remotes must point at the team's design-docs repo. flow-kit reads each configured branch (for example `origin/main`) from that remote, never your local branches, so only commits that reached those remote branches can be pinned. The clone is as current as its last `git fetch`/`git pull`; flow-kit never writes to it and needs no network or sign-in for it. The shared `.flow-kit/config.json` always holds the Azure DevOps URL.
 - **Sign-in:** flow-kit never stores credentials and refuses URLs that contain a password or token. git signs in with Git Credential Manager or your SSH key. Commands run by Copilot never prompt (they fail fast instead); sign in once from your own terminal with `python3 tools/flow/flow.py design-sync --interactive`.
-- **Choosing the TDD:** there is no naming convention to link tickets to docs, so you choose. `design-list --match <ID or keyword>` searches paths and content on `main`; Copilot shows the matches and never picks one for you.
-- **Pinning:** `/flow-start` fetches `main` and pins its current commit in `feature.json` and `events.jsonl`. Every step reads the TDD at that commit from a read-only copy in `.flow-kit/.local/design-docs/` (ignored by git). The cache is an ordinary clone of `main`, so pinned commits resolve locally.
-- **Drift:** `status` reports, without network, whether the pinned TDD files changed on `main` as of the last fetch. `/flow-plan`, `/flow-steps`, `/flow-implement`, `/flow-dt`, `/flow-review` and `/flow-pr` run `design-sync`, which fetches `main` and shows a note when the TDD changed. It never blocks. To build against the new version, run `design-sync --repin` and re-check the plan. `/flow-pr` records the drift in the PR description, and `/flow-pr-review` checks it.
-- **Offline:** if the design-docs repo cannot be reached, flow-kit uses `main` as last fetched and says so. Re-pinning needs the network.
+- **Choosing documents:** choose the task's TDD with `design-list --match <ID or keyword>`. Choose and configure the project BDD once during installation (or with `design-config --basic-design-doc <path>`); `basic-design-list` can help find that path.
+- **Pinning:** `/flow-start` accepts `--tdd <path>` for the task TDD (repeat for multiple files) and automatically pins the configured project BDD. Both are pinned to their configured branch commits in `feature.json`; each pin gets a read-only local copy and linked assets under `.flow-kit/.local/design-docs/` (ignored by git).
+- **Drift:** `status` reports whether pinned TDD or BDD files changed on their configured branches as of the last fetch. `design-sync` fetches and checks both pins; `--repin` moves the available pins to their latest branch commits. Review changed documents and re-check the plan after re-pinning.
+- **Offline:** if the design-docs repo cannot be reached, flow-kit uses each branch's last-fetched cache and says so. Re-pinning needs the network.
 
 ## Troubleshooting
 
@@ -227,8 +228,8 @@ TDDs live in one design-docs git repo on Azure DevOps, separate from the app rep
 - **`/flow-start` warns that git ignores `.flow-kit/`:** a rule in `.gitignore`, `.git/info/exclude` or your global excludes file matches the folder; the warning names it. Remove it so the records can be committed.
 - **"The design-docs repo is not configured":** run `python3 tools/flow/flow.py design-config --repo <URL>` and commit `.flow-kit/config.json`.
 - **"Could not sign in", "timed out" or "not found or no access" for the design-docs repo:** run `python3 tools/flow/flow.py design-sync --interactive` in a terminal (not in chat) to sign in through Git Credential Manager or SSH, check the URL with `design-config`, and check that you have read access to the repo.
-- **"Not found on main of the design-docs repo":** the path is relative to the root of the design-docs repo, and the doc must be merged to `main`. Search with `design-list --match <text>`.
-- **"Design doc outdated":** the pinned TDD changed on `main` after `/flow-start`. Read the change; keep the pin (the PR description records the difference) or run `design-sync --repin`. If the doc was renamed, `--repin` names the new path: re-run `/flow-start` with it.
+- **"Not found on the configured branch":** the path is relative to the root of the design-docs repo, and the doc must be merged to the configured TDD or BDD branch. Search with `design-list` or `basic-design-list`.
+- **"Design doc outdated":** a pinned TDD or BDD changed on its configured branch after `/flow-start`. Read the change; keep the pin or run `design-sync --repin`. If a doc was renamed, re-run `/flow-start` with its new path.
 - **Corrupt design-docs cache:** delete `.flow-kit/.local/design-docs/` and run `design-sync`.
 - **`/flow-pr-review` cannot fetch the PR:** run `az login`, then `az devops configure --defaults organization=https://dev.azure.com/<org> project=<project>`, or paste the PR details when asked.
 - **"Not ready for …: a prerequisite or sign-off is missing":** review what `next_step` names and approve it with `/flow-approve <name>` (or `python3 tools/flow/flow.py approve <name>` in your terminal). `status` lists what is waiting under `review_pending`.
